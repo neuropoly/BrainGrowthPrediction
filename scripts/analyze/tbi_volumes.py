@@ -21,9 +21,13 @@ Model, per region and source: z(volume share of total brain) ~ group + age + age
 Figures (--out_dir)
   fig_volumes_native.png            A: mTBI - controls per cohort + combined; B: cohort differences
   fig_volumes_<arm>.png             the same on the reconstructions of each arm
+  fig_volumes_group_<src>.png       group effects only (no cohort panel): KOALA, KAOUENN, combined
+  fig_volumes_group_<src>_merged.png  the same with DAUFIN merged into KOALA (KOALA + DAUFIN, KAOUENN,
+                                    combined with DAUFIN sharing KOALA's scanner offsets)
   fig_volumes_native_vs_recon.png   group effect per region: native, input and every arm, side by side
                                     (combined and KOALA); does the autoencoder keep the same differences?
   fig_volumes_concordance.png       native vs reconstructed group effect per region, one panel per arm
+  fig_volumes_concordance_merged.png  the same from the combined analysis with DAUFIN merged into KOALA
   fig_clinical_overview.png         age, time since injury, GCS, sex and scanner by cohort and group
   fig_time_post_injury_ref<cc|all>.png  per injured child: regional deviation from the reference controls
                                     vs days since injury (native and one reconstruction). --time_ref cc (default):
@@ -54,8 +58,15 @@ from scipy import stats
 
 TBI_DATASETS = ["mtbi-koala", "mtbi-kaouenn", "hc-daufin"]
 CNAME = {"mtbi-koala": "KOALA", "mtbi-kaouenn": "KAOUENN", "hc-daufin": "DAUFIN"}
-CCOL = {"mtbi-koala": "#5B4BB7", "mtbi-kaouenn": "#2E7D5B", "hc-daufin": "#A0442A", "combined": "#222222"}
-CMARK = {"mtbi-koala": "D", "mtbi-kaouenn": "s", "hc-daufin": "^", "combined": "o"}
+CCOL = {"mtbi-koala": "#5B4BB7", "mtbi-kaouenn": "#2E7D5B", "hc-daufin": "#A0442A", "combined": "#222222",
+        "koala+daufin": "#5B4BB7", "combined_merged": "#222222"}
+CMARK = {"mtbi-koala": "D", "mtbi-kaouenn": "s", "hc-daufin": "^", "combined": "o",
+         "koala+daufin": "D", "combined_merged": "o"}
+COHORT_MERGE = {"hc-daufin": "mtbi-koala"}          # DAUFIN is the pilot study of KOALA
+GNAME = {"mtbi-koala": "KOALA", "mtbi-kaouenn": "KAOUENN", "combined": "combined",
+         "koala+daufin": "KOALA + DAUFIN", "combined_merged": "combined"}
+GROUP_SETS = {"": ["mtbi-koala", "mtbi-kaouenn", "combined"],                  # DAUFIN alone: 1 mTBI, not estimable
+              "_merged": ["koala+daufin", "mtbi-kaouenn", "combined_merged"]}  # DAUFIN merged into KOALA
 LABELS = {1: "GM", 2: "WM", 3: "CSF", 4: "CSFv", 5: "cerGM", 6: "Thal", 7: "Pal", 8: "Put", 9: "Caud",
           10: "Accu", 11: "Amyg", 12: "Hippo"}
 PRETTY = {"GM": "cortical GM", "WM": "white matter", "CSF": "external CSF", "CSFv": "ventricles",
@@ -125,6 +136,8 @@ def clinical_table(splits_csv, meta_csv):
         if c in t:
             t[c] = pd.to_numeric(t[c], errors="coerce")
     t["scanner"] = t.dataset + "|" + t.scanner.fillna("?").astype(str)
+    # DAUFIN = KOALA pilot: same cohort, so DAUFIN at CHU Sainte-Justine shares KOALA's scanner indicator
+    t["scanner_m"] = t.dataset.replace(COHORT_MERGE) + "|" + t.scanner.str.split("|", n=1).str[1]
     print("children per cohort and group:\n" + pd.crosstab(t.dataset, t.group_raw).to_string())
     return t.reset_index(drop=True)
 
@@ -230,7 +243,8 @@ def effects(w, t):
     """group effects (per cohort + combined) and cohort differences, every source x region."""
     rows = []
     for src, ws in w.groupby("source"):
-        d = ws.merge(t[["dataset", "subject_id", "y", "age", "sex", "scanner"]], on=["dataset", "subject_id"])
+        d = ws.merge(t[["dataset", "subject_id", "y", "age", "sex", "scanner", "scanner_m"]],
+                     on=["dataset", "subject_id"])
         analyses = []
         for c in TBI_DATASETS:
             dc = d[d.dataset == c]
@@ -238,6 +252,9 @@ def effects(w, t):
             if min(n1, n0) >= MIN_PER_GROUP:
                 analyses.append((c, dc, ["scanner"] if dc.scanner.nunique() > 1 else []))
         analyses.append(("combined", d, ["scanner"]))                 # scanner keys include the cohort
+        km = d[d.dataset.replace(COHORT_MERGE) == "mtbi-koala"]       # KOALA + DAUFIN as one cohort
+        analyses.append(("koala+daufin", km, ["scanner_m"] if km.scanner_m.nunique() > 1 else []))
+        analyses.append(("combined_merged", d, ["scanner_m"]))        # DAUFIN shares KOALA's scanner offsets
         for name, dd, extra in analyses:
             for r in REGIONS:
                 yv = dd[r].values.astype(float)
@@ -322,6 +339,36 @@ def fig_source(e, src, out, missing_note):
     if missing_note:
         a1.text(0, -0.30, missing_note, transform=a1.transAxes, fontsize=6, color="#777777")
     fig.subplots_adjust(left=0.15, right=0.97, top=0.88, bottom=0.2)
+    fig.savefig(out, dpi=400, bbox_inches="tight")
+    plt.close(fig)
+    print("saved", out)
+
+
+def fig_group(e, src, out, analyses, note=""):
+    """group differences only (panel A of fig_source, without cohort differences)."""
+    g = e[(e.source == src) & (e.kind == "group")]
+    an = [a for a in analyses if a in set(g.analysis)]
+    fig, ax = plt.subplots(figsize=(3.7, 4.4))
+    off = np.linspace(-0.22, 0.22, len(an))
+    pooled = an[-1]
+    for k, a in enumerate(an):
+        s = g[g.analysis == a].set_index("region")
+        for i, r in enumerate(REGIONS):
+            v = s.loc[r]; y = i + off[k]
+            ax.plot([v.lo, v.hi], [y, y], color=CCOL[a], lw=1.0)
+            ax.plot(v.effect, y, CMARK[a], ms=4.2, color=CCOL[a], mfc=CCOL[a] if a == pooled else "white", mew=1.1)
+            if v.q < 0.05:
+                ax.text(1.01, y, "*", transform=ax.get_yaxis_transform(), fontsize=10, va="center", color=CCOL[a])
+    ax.set_yticks(range(len(REGIONS)), [PRETTY[r] for r in REGIONS], fontsize=7)
+    ax.set_ylim(len(REGIONS) - 0.5, -0.6)
+    _forest_axis(ax, "mTBI − controls (SD units, 95% CI)")
+    ax.set_title(f"{src_name(src)} segmentation", loc="left", fontweight="bold", fontsize=8)
+    n = g.drop_duplicates("analysis").set_index("analysis")
+    h = [Line2D([], [], marker=CMARK[a], ls="-", lw=1, color=CCOL[a], mfc=CCOL[a] if a == pooled else "white",
+                label=f"{GNAME[a]} ({int(n.loc[a].n_mtbi)} mTBI / {int(n.loc[a].n_control)} ctrl)") for a in an]
+    ax.legend(handles=h, loc="upper center", bbox_to_anchor=(0.4, -0.11), ncol=1, frameon=False, fontsize=6.3)
+    if note:
+        ax.text(0, -0.30, note, transform=ax.transAxes, fontsize=6, color="#777777")
     fig.savefig(out, dpi=400, bbox_inches="tight")
     plt.close(fig)
     print("saved", out)
@@ -619,9 +666,13 @@ def run(splits_csv, metadata_csv, recon_volumes_csv, out_dir, arms=None, time_sr
     sources = [s for s in ["native", "input"] + arms if s in set(e.source)]
     for s in sources:
         fig_source(e, s, out / f"fig_volumes_{s}.png", note)
+        for suffix, analyses in GROUP_SETS.items():       # group effects only: KOALA alone / KOALA + DAUFIN
+            fig_group(e, s, out / f"fig_volumes_group_{s}{suffix}.png", analyses, note if not suffix else "")
     if len(sources) > 1:
         fig_native_vs_recon(e, sources, out / "fig_volumes_native_vs_recon.png")
         conc = fig_concordance(e, arms, out / "fig_volumes_concordance.png")
+        conc_m = fig_concordance(e, arms, out / "fig_volumes_concordance_merged.png", analysis="combined_merged")
+        conc = pd.concat([conc, conc_m], ignore_index=True)
         conc.round(3).to_csv(out / "volume_concordance.csv", index=False)
         print(conc.round(3).to_string(index=False))
     tsrc = ["native"] + ([time_src] if time_src in sources else [a for a in arms if a in sources][:1])
