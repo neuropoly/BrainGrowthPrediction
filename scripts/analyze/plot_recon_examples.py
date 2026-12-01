@@ -150,7 +150,7 @@ def window(img, ref):
 
 
 # ----------------------------------------------------------------------------- figure
-def figure(cases, out, arm, alpha=0.55, blocks_per_row=2):
+def figure(cases, out, arm, alpha=0.55, blocks_per_row=1):
     plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 7, "pdf.fonttype": 42})
     cmap = ListedColormap(LABEL_COL)
     cols = ["input", "reconstruction", "SIAM(input)", "SIAM(reconstruction)"]
@@ -175,6 +175,8 @@ def figure(cases, out, arm, alpha=0.55, blocks_per_row=2):
     for c, r in cases.iterrows():
         x, y = load_vol(r.input_path), load_vol(r.recon_path)
         sx, sy = load_vol(r.input_seg).round().astype(int), load_vol(r.recon_seg).round().astype(int)
+        for sg in (sx, sy):                                               # keep the 12 brain labels only:
+            sg[(sg < 1) | (sg > max(LABEL_ID.values()))] = 0             # drop dura, vessels, skull, head (13-16)
         ctr = centre_of(sx)
         bb = bbox(sx)
         x, y, sx, sy = x[bb], y[bb], sx[bb], sy[bb]                       # crop to the brain
@@ -220,8 +222,8 @@ def figure(cases, out, arm, alpha=0.55, blocks_per_row=2):
                for r in REGIONS]
     fig.legend(handles=handles, loc="lower center", ncol=6, frameon=False, fontsize=5.8,
                bbox_to_anchor=(0.5, -0.04), handlelength=1.0, columnspacing=1.0)
-    fig.suptitle(f"{ARM_NAME.get(arm, arm)}: reconstructions with the highest and lowest mean Dice (12 regions)",
-                 fontsize=7.5, x=0.01, ha="left", y=1 + 0.06 / nrow)
+    # fig.suptitle(f"{ARM_NAME.get(arm, arm)}: reconstructions with the highest and lowest mean Dice (12 regions)",
+    #              fontsize=7.5, x=0.01, ha="left", y=1 + 0.06 / nrow)
     fig.subplots_adjust(left=0.02, right=0.995, top=1 - 0.14 / nrow, bottom=0.08 / nrow)
     for ext in ("png", "pdf"):
         fig.savefig(f"{out}.{ext}", dpi=400, bbox_inches="tight")
@@ -237,7 +239,7 @@ def main():
     ap.add_argument("--pick", nargs="+", default=["best", "worst"], choices=["best", "median", "worst"])
     ap.add_argument("--per_group", action="store_true", help="best/worst within each group, not overall")
     ap.add_argument("--seg_suffix", default=SEG_SUFFIX)
-    ap.add_argument("--blocks_per_row", type=int, default=2, help="scans side by side per figure row")
+    ap.add_argument("--blocks_per_row", type=int, default=1, help="scans side by side (1 = vertical: best above worst)")
     ap.add_argument("--out", default="fig_recon_examples")
     a = ap.parse_args()
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)

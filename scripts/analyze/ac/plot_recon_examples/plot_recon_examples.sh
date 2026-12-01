@@ -36,12 +36,12 @@ for f in "$OUT/recon_manifest.csv" "$OUT/recon_metrics_per_scan.csv" \
   [ -f "$f" ] || { echo "[error] $f not found"; exit 1; }
 done
 
-# 1. best and worst over all held-out scans (main figure)
+# 1. best (top) and worst (bottom) over all held-out scans (main figure, vertical)
 python "$SCRIPT_DIR/plot_recon_examples.py" --eval_dir "$OUT" --arm "$ARM" --roles $ROLES \
-  --pick best worst --out "$FIG_DIR/fig_recon_examples_${ARM}"
+  --pick best worst --blocks_per_row 1 --out "$FIG_DIR/fig_recon_examples_${ARM}"
 
 # 2. best and worst within each group (internal test, external mTBI cohorts, MASiVar): appendix
 python "$SCRIPT_DIR/plot_recon_examples.py" --eval_dir "$OUT" --arm "$ARM" --roles $ROLES \
-  --pick best worst --per_group --out "$FIG_DIR/fig_recon_examples_${ARM}_per_group"
+  --pick best worst --per_group --blocks_per_row 2 --out "$FIG_DIR/fig_recon_examples_${ARM}_per_group"
 
 echo "[done] $FIG_DIR"
