@@ -48,6 +48,7 @@ def parse_args():
 
 def main():
     a = parse_args()
+    a.out_dir = os.path.abspath(a.out_dir)   # latent paths in the CSV must work from any folder
     os.makedirs(os.path.join(a.out_dir, "latents"), exist_ok=True)
 
     idx = pd.read_csv(os.path.join(a.eval_dir, "latent_index.csv"))
@@ -92,8 +93,13 @@ def main():
         print("scans without volumes, by role:", df.loc[miss, "role"].value_counts().to_dict() or "none")
         tr = (df["role"] == a.train_role) & ~miss
         if tr.sum() == 0:
-            sys.exit("no training scans have volumes: segment train/val inputs first")
-        stats = df.loc[tr, vol_cols].agg(["min", "max", "mean", "std"]).T
+            # train/val not segmented yet: keep the covariate layout, mark every volume as missing
+            print("[warn] no training scans have volumes yet -> volumes_missing=1 for ALL scans "
+                  "(rerun once train/val volumes exist)")
+            miss[:] = True
+            stats = pd.DataFrame({"min": 0.0, "max": 1.0, "mean": np.nan, "std": np.nan}, index=vol_cols)
+        else:
+            stats = df.loc[tr, vol_cols].agg(["min", "max", "mean", "std"]).T
         stats.to_csv(os.path.join(a.out_dir, "volume_stats_train.csv"))
         for c in vol_cols:
             df[f"{c}_ml"] = df[c]
