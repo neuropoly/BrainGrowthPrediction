@@ -28,7 +28,8 @@ set -euo pipefail
 
 # ======================= EDIT THESE ==========================================
 EVAL_DIR=/home/andim/BrainGrowthPrediction/scripts/evaluate
-OUT=${OUT:-$HOME/scratch/bgp/eval_all8_oldsplit}
+# OUT=${OUT:-$HOME/scratch/bgp/eval_all8_oldsplit}
+OUT=${OUT:?set OUT}
 DICE_DIR=$OUT/dice
 SEG_SUFFIX=_siamseg
 REFERENCE=baseline_scratch
@@ -43,8 +44,8 @@ SIAM_MODEL=2
 SIAM_CHUNK=100
 SIAM_NBTHREAD=4
 STAGE=${STAGE:-all}
-BGP_VENV=/home/andim/venvs/bgp
-SIAM_VENV=/home/andim/venvs/siam
+BGP_VENV=${BGP_VENV:-/home/andim/venvs/bgp}
+SIAM_VENV=${SIAM_VENV:-/home/andim/venvs/siam}
 # =============================================================================
 
 module load StdEnv/2023
