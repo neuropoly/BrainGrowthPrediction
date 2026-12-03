@@ -43,6 +43,7 @@ def parse_args():
     p.add_argument("--volume_labels", nargs="*", default=["GM", "WM", "CSFv"],
                    help="SIAM label names to use as covariates (GM, WM, CSFv = ventricles, ...)")
     p.add_argument("--no_write", action="store_true", help="build the CSV only, do not write npz files")
+    p.add_argument("--tag", default="", help="suffix of the output CSVs, e.g. _vol -> scans_vol.csv")
     return p.parse_args()
 
 
@@ -67,9 +68,15 @@ def main():
     idx["latent_path"] = [os.path.join(a.out_dir, "latents", f"{s}_latent.npz") for s in idx["scan_id"]]
 
     if not a.no_write:
+        n_new = 0
         for z, path in zip(Z, idx["latent_path"]):
-            np.savez_compressed(path, data=z.astype(np.float32).reshape(a.latent_shape))
-        print(f"wrote {len(Z)} latents from latents_{a.arm}.npy")
+            if os.path.exists(path):       # never rewrite a latent a running job may be reading
+                continue
+            tmp = path[:-4] + ".tmp.npz"
+            np.savez_compressed(tmp, data=z.astype(np.float32).reshape(a.latent_shape))
+            os.replace(tmp, path)
+            n_new += 1
+        print(f"wrote {n_new} new latents from latents_{a.arm}.npy ({len(Z) - n_new} already there)")
 
     df = idx[idx["role"].isin(a.roles)].copy()
 
@@ -100,7 +107,7 @@ def main():
             stats = pd.DataFrame({"min": 0.0, "max": 1.0, "mean": np.nan, "std": np.nan}, index=vol_cols)
         else:
             stats = df.loc[tr, vol_cols].agg(["min", "max", "mean", "std"]).T
-        stats.to_csv(os.path.join(a.out_dir, "volume_stats_train.csv"))
+        stats.to_csv(os.path.join(a.out_dir, f"volume_stats_train{a.tag}.csv"))
         for c in vol_cols:
             df[f"{c}_ml"] = df[c]
             df[c] = (df[c] - stats.loc[c, "min"]) / (stats.loc[c, "max"] - stats.loc[c, "min"])
@@ -109,7 +116,7 @@ def main():
         vol_cols = vol_cols + ["volumes_missing"]
 
     covariates = list(onehot) + ["age", "sex"] + vol_cols
-    out_csv = os.path.join(a.out_dir, "scans.csv")
+    out_csv = os.path.join(a.out_dir, f"scans{a.tag}.csv")
     df.to_csv(out_csv, index=False)
     with open(os.path.join(a.out_dir, "conditioning_variables.txt"), "w") as f:
         f.write("\n".join(covariates) + "\n")
