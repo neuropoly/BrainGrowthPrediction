@@ -187,6 +187,18 @@ def main():
                 "mean_sample_sd": g.sd_change.mean()}))
             .reset_index())
     tables["diagnostics_bias_variance"] = diag
+    # same per region: r pooled over regions can reflect between-region differences, not individuals
+    diag_l = (long[long.cond != "copy"].assign(signed=long.pred_change - long.true_change,
+                                               sd_change=100 * long.pred_sd / long.st_rec)
+              .groupby(["role", "cond", "age_bin", "label_name"], observed=True)
+              .apply(lambda g: pd.Series({
+                  "n_pairs": len(g), "mean_true_change": g.true_change.mean(),
+                  "mean_pred_change": g.pred_change.mean(), "mean_signed_err": g.signed.mean(),
+                  "sd_true_change": g.true_change.std(),
+                  "r_pred_true": g[["pred_change", "true_change"]].corr().iloc[0, 1],
+                  "mean_sample_sd": g.sd_change.mean()}))
+              .reset_index())
+    tables["diagnostics_by_region"] = diag_l
 
     # temporal consistency: chained vs direct prediction of the same pairs
     if "nohist_chain" in set(long.cond.astype(str)):
@@ -220,6 +232,9 @@ def main():
     print(tables["paired_vs_copy_by_bin"].round(3).to_string(index=False))
     print("\nBias / variance / signal (pred and true change in %, sample SD in pp):")
     print(tables["diagnostics_bias_variance"].round(3).to_string(index=False))
+    dl = tables["diagnostics_by_region"]
+    print("\nPer region, main conditions (r within one region = individual signal):")
+    print(dl[dl.cond.astype(str).isin(["nohist", "hist", "edit", "ae_roundtrip"])].round(3).to_string(index=False))
     if "temporal_consistency" in tables:
         print("\nTemporal consistency |direct - chained| (pp):")
         print(tables["temporal_consistency"].round(3).to_string(index=False))
