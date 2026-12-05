@@ -249,7 +249,7 @@ def fig_examples(eval_dir, a, out, role, cond, ae_recon_dir, n=3):
     picks = picks[:n]
     man = pd.read_csv(os.path.join(eval_dir, "recon_manifest.csv"))
     pairs = pd.read_csv(os.path.join(eval_dir, "pairs_evaluated.csv")).set_index("pair_id")
-    cols = ["Start (input)", "Follow-up (AE recon.)", "Prediction", "|Prediction − follow-up|"]
+    cols = ["Start (input)", "Follow-up (AE recon.)", "Prediction", "|Prediction − follow-up|*"]
     fig, axes = plt.subplots(len(picks), 4, figsize=(TEXTWIDTH, 1.25 * len(picks) + 0.35),
                              layout="constrained")
     axes = np.atleast_2d(axes)
@@ -260,7 +260,13 @@ def fig_examples(eval_dir, a, out, role, cond, ae_recon_dir, n=3):
         fu_rec = os.path.join(ae_recon_dir, f"{r.followup_scan_id}.nii.gz") if ae_recon_dir else m.input_path
         if not os.path.exists(fu_rec):
             fu_rec = m.input_path
-        vols = [nib.load(f).get_fdata() for f in (st_in, fu_rec, m.recon_path)]
+        def robust(v):
+            """Scale to the 1st-99th percentile of the brain (non-zero) voxels, so that a global
+            intensity offset between scans is not shown as a difference."""
+            nz = v[v > 0.02]
+            lo, hi = (np.percentile(nz, [1, 99]) if nz.size else (0, 1))
+            return np.clip((v - lo) / (hi - lo + 1e-8), 0, 1) * (v > 0.02)
+        vols = [robust(nib.load(f).get_fdata()) for f in (st_in, fu_rec, m.recon_path)]
         vols.append(np.abs(vols[2] - vols[1]))
         z = vols[0].shape[2] // 2
         for j, v in enumerate(vols):
@@ -277,7 +283,8 @@ def fig_examples(eval_dir, a, out, role, cond, ae_recon_dir, n=3):
                 ax.set_title(cols[j], fontsize=6.5)
         axes[i, 0].set_ylabel(f"{COHORT.get(p.dataset, p.dataset)}\n{r.starting_age_bef_norm:.0f}→"
                               f"{r.starting_age_bef_norm + r.delta_age:.0f} mo", fontsize=6.5)
-    fig.suptitle(f"{NAMES.get(cond, cond)}: test pairs at each cohort's median error (axial, mid-slice)",
+    fig.suptitle(f"{NAMES.get(cond, cond)}: test pairs at each cohort's median error (axial, mid-slice)\n"
+                 "*each image scaled to its own brain intensity range (1st-99th percentile) first",
                  fontsize=7)
     save(fig, out, f"fig_examples_{role}_{cond}")
 
@@ -298,12 +305,12 @@ def ci(m, lo, hi, nd=2):
 
 def tables(a, out, role):
     t = pd.read_csv(os.path.join(a, "summary_overall.csv"))
-    t = t[t.role.isin([role, "external_hc"])]
+    t = t[t.role.isin(["test", "external_hc"]) & ~t.cond.str.endswith("_self")]
     order = [c for c in NAMES if c in set(t.cond)]
     rows = []
     for c in order:
         row = {"Condition": NAMES[c]}
-        for r_, col in [(role, "Test"), ("external_hc", "MASiVar")]:
+        for r_, col in [("test", "Test"), ("external_hc", "MASiVar")]:
             g = t[(t.cond == c) & (t.role == r_)]
             row[col] = ci(g.err_mean.iloc[0], g.lo.iloc[0], g.hi.iloc[0]) if len(g) else "--"
         rows.append(row)
@@ -312,7 +319,7 @@ def tables(a, out, role):
               "ventricles; child-level mean [95\\% CI]).", "tab:main")
 
     t = pd.read_csv(os.path.join(a, "summary_by_cohort.csv"))
-    t = t[t.role == role]
+    t = t[(t.role == "test") & ~t.cond.str.endswith("_self")]
     present = set(t.dataset)
     cohorts = [c for c in COHORT if c in present] + sorted(present - set(COHORT))
     rows = []
@@ -329,7 +336,7 @@ def tables(a, out, role):
     f = os.path.join(a, "temporal_consistency.csv")
     if os.path.exists(f):
         t = pd.read_csv(f)
-        t = t[t.role == role]
+        t = t[t.role == "test"]
         rows = [{"Region": LABEL.get(r.label_name, r.label_name), "Pairs": int(r.pairs),
                  "|direct − chained| (pp)": ci(r.abs_direct_minus_chained_pp, r.lo, r.hi)}
                 for r in t.itertuples()]
