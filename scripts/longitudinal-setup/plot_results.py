@@ -99,12 +99,13 @@ def fig_main(a, out, role):
 
 
 def fig_bins(a, out, role, conds):
-    fig, axes = plt.subplots(1, 2, figsize=(TEXTWIDTH, 1.9), sharey=True)
-    for ax, (fname, col, title) in zip(axes, [("summary_by_interval.csv", "dt_bin", "By interval"),
-                                              ("summary_by_start_age.csv", "age_bin", "By starting age")]):
+    fig, axes = plt.subplots(1, 2, figsize=(TEXTWIDTH, 2.0), sharey=True,
+                             gridspec_kw={"width_ratios": [4, 6]})
+    for ax, (fname, col, title) in zip(axes, [("summary_by_interval.csv", "dt_bin", "By interval (months)"),
+                                              ("summary_by_start_age.csv", "age_bin", "By starting age (months)")]):
         t = pd.read_csv(os.path.join(a, fname))
         t = t[t.role == role]
-        bins = [b for b in pd.unique(t[col]) if isinstance(b, str)]
+        bins = bin_order(t[col])
         x = np.arange(len(bins))
         cols = {c: k for c, k in zip([c for c in conds if c not in ("copy", "ae_roundtrip")], [C1, C2, C3])}
         cols.update({"copy": REF, "ae_roundtrip": REF})
@@ -118,7 +119,8 @@ def fig_bins(a, out, role, conds):
             if c not in ("copy", "ae_roundtrip"):
                 ax.fill_between(x, g.lo, g.hi, color=cols[c], alpha=0.12, lw=0)
         ns = t[t.cond == conds[0]].set_index(col).reindex(bins).children
-        ax.set_xticks(x, [f"{b}\nn={int(nv)}" if pd.notna(nv) else b for b, nv in zip(bins, ns)])
+        short = [b.replace(" mo", "") for b in bins]
+        ax.set_xticks(x, [f"{b}\nn={int(nv)}" if pd.notna(nv) else b for b, nv in zip(short, ns)], fontsize=6)
         ax.set_title(title, loc="left")
         ax.grid(axis="x", visible=False)
     axes[0].set_ylabel("|error| in change (pp)")
@@ -194,9 +196,9 @@ def fig_diagnostics(a, out, role, cond):
     t = t[t.role == role]
     conds = [c for c in [cond, f"{cond}_diff", "ae_roundtrip"] if c in set(t.cond)]
     labs = [l for l in LABEL if l in set(t.label_name)]
-    bins = [b for b in AGE_ORDER if b in set(t.age_bin)]
+    bins = bin_order(t.age_bin)
     cols = {cond: C1, f"{cond}_diff": C2, "ae_roundtrip": REF}
-    fig, axes = plt.subplots(2, len(labs), figsize=(TEXTWIDTH, 3.0), sharex=True, sharey="row")
+    fig, axes = plt.subplots(2, len(labs), figsize=(TEXTWIDTH, 3.2), sharex=True, sharey="row")
     axes = np.atleast_2d(axes)
     x = np.arange(len(bins))
     for j, lab in enumerate(labs):
@@ -209,7 +211,10 @@ def fig_diagnostics(a, out, role, cond):
         axes[0, j].set_title(LABEL[lab], loc="left")
         axes[0, j].axhline(0, color=INK2, lw=0.6)
         axes[1, j].axhline(0, color=INK2, lw=0.6)
-        axes[1, j].set_xticks(x, [b.replace(" mo", "") for b in bins])
+        n = (t[(t.cond == conds[0]) & (t.label_name == lab)].set_index("age_bin")
+             .reindex(bins).n_pairs)
+        axes[1, j].set_xticks(x, [f"{b.replace(' mo', '')}\nn={int(v)}" if pd.notna(v) else b.replace(" mo", "")
+                                  for b, v in zip(bins, n)], fontsize=5.5)
         axes[1, j].set_xlabel("starting age (months)")
         for ax in axes[:, j]:
             ax.grid(axis="x", visible=False)
@@ -220,7 +225,13 @@ def fig_diagnostics(a, out, role, cond):
     save(fig, out, f"fig_diagnostics_{role}_{cond}")
 
 
-AGE_ORDER = ["12-24 mo", "24-48 mo", "48-84 mo"]
+def bin_order(values):
+    """Sort labels like '12-24 mo', '<=6 mo', '>24 mo' by their first number."""
+    import re
+    def key(b):
+        m = re.search(r"\d+", str(b))
+        return (int(m.group()) if m else 0, str(b).startswith(">"))
+    return sorted([v for v in pd.unique(values) if isinstance(v, str)], key=key)
 
 
 def fig_examples(eval_dir, a, out, role, cond, ae_recon_dir, n=3):

@@ -27,8 +27,7 @@ import pandas as pd
 
 DT_BINS = [0, 6, 12, 24, 999]
 DT_LABELS = ["<=6 mo", "6-12 mo", "12-24 mo", ">24 mo"]
-AGE_BINS = [0, 24, 48, 999]
-AGE_LABELS = ["12-24 mo", "24-48 mo", "48-84 mo"]
+AGE_MIN, AGE_MAX = 12, 84          # months
 
 
 def parse_args():
@@ -41,6 +40,8 @@ def parse_args():
     p.add_argument("--ae_arm", default="baseline_pre")
     p.add_argument("--labels", nargs="+", default=["GM", "WM", "CSFv"])
     p.add_argument("--n_boot", type=int, default=1000)
+    p.add_argument("--age_bin_width", type=int, default=12,
+                   help="width of the starting-age bins in months (12 = 12-24, 24-36, ..., 72-84)")
     p.add_argument("--out_dir", required=True)
     return p.parse_args()
 
@@ -138,7 +139,12 @@ def main():
     long = pd.concat(parts, ignore_index=True)
     long["err"] = (long.pred_change - long.true_change).abs()
     long["dt_bin"] = pd.cut(long.delta_age, DT_BINS, labels=DT_LABELS)
-    long["age_bin"] = pd.cut(long.starting_age_bef_norm, AGE_BINS, labels=AGE_LABELS)
+    edges = list(range(AGE_MIN, AGE_MAX + 1, a.age_bin_width))
+    if edges[-1] < AGE_MAX:
+        edges.append(AGE_MAX)
+    labels = [f"{lo}-{hi} mo" for lo, hi in zip(edges[:-1], edges[1:])]
+    edges[0], edges[-1] = -1, 999            # keep scans exactly at the limits
+    long["age_bin"] = pd.cut(long.starting_age_bef_norm, edges, labels=labels)
     long.to_csv(os.path.join(a.out_dir, "change_per_pair_label.csv"), index=False)
 
     order = ["copy", "pop", "edit", "edit_diff", "nohist_nocohort", "nohist", "nohist_diff", "hist_masked", "hist", "hist_diff", "nohist_oracle", "hist_oracle", "nohist_chain",
@@ -206,6 +212,7 @@ def main():
                                              sd_change=100 * long.pred_sd / long.st_rec)
             .groupby(["role", "cond", "age_bin"], observed=True)
             .apply(lambda g: pd.Series({
+                "children": g.subject_key.nunique(), "n_pairs": g.pair_id.nunique(),
                 "mean_true_change": g.true_change.mean(), "mean_pred_change": g.pred_change.mean(),
                 "mean_signed_err": g.signed.mean(), "mean_abs_true_change": g.true_change.abs().mean(),
                 "r_pred_true": g[["pred_change", "true_change"]].corr().iloc[0, 1],
@@ -217,7 +224,8 @@ def main():
                                                sd_change=100 * long.pred_sd / long.st_rec)
               .groupby(["role", "cond", "age_bin", "label_name"], observed=True)
               .apply(lambda g: pd.Series({
-                  "n_pairs": len(g), "mean_true_change": g.true_change.mean(),
+                  "children": g.subject_key.nunique(), "n_pairs": len(g),
+                  "mean_true_change": g.true_change.mean(),
                   "mean_pred_change": g.pred_change.mean(), "mean_signed_err": g.signed.mean(),
                   "sd_true_change": g.true_change.std(),
                   "r_pred_true": g[["pred_change", "true_change"]].corr().iloc[0, 1],
@@ -251,6 +259,14 @@ def main():
         t.to_csv(os.path.join(a.out_dir, f"{name}.csv"), index=False)
     print("Absolute error in volume change (percentage points, mean over GM/WM/CSFv, per child):")
     print(tables["summary_overall"].round(3).to_string(index=False))
+    ab = tables["summary_by_start_age"]
+    ab = ab[ab.cond.astype(str).isin(["copy", "nohist", "nohist_diff", "hist", "hist_diff", "ae_roundtrip"])]
+    print("\nBy starting age (children and pairs per bin; error in pp, mean [95% CI]):")
+    print(ab.round(3).to_string(index=False))
+    ib = tables["summary_by_interval"]
+    ib = ib[ib.cond.astype(str).isin(["copy", "nohist", "nohist_diff", "hist", "hist_diff", "ae_roundtrip"])]
+    print("\nBy interval:")
+    print(ib.round(3).to_string(index=False))
     print("\nPaired differences (negative = first is better):")
     print(tables["paired_differences"].round(3).to_string(index=False))
     print("\nModel - copy by bin (negative = model better):")
