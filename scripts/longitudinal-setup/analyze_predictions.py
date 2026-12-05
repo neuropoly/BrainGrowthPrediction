@@ -42,6 +42,8 @@ def parse_args():
     p.add_argument("--n_boot", type=int, default=1000)
     p.add_argument("--age_bin_width", type=int, default=12,
                    help="width of the starting-age bins in months (12 = 12-24, 24-36, ..., 72-84)")
+    p.add_argument("--age_bins", nargs="+", type=int, default=None,
+                   help="explicit bin edges in months, overrides --age_bin_width, e.g. 12 24 36 48 84")
     p.add_argument("--out_dir", required=True)
     return p.parse_args()
 
@@ -139,9 +141,12 @@ def main():
     long = pd.concat(parts, ignore_index=True)
     long["err"] = (long.pred_change - long.true_change).abs()
     long["dt_bin"] = pd.cut(long.delta_age, DT_BINS, labels=DT_LABELS)
-    edges = list(range(AGE_MIN, AGE_MAX + 1, a.age_bin_width))
-    if edges[-1] < AGE_MAX:
-        edges.append(AGE_MAX)
+    if a.age_bins:
+        edges = list(a.age_bins)
+    else:
+        edges = list(range(AGE_MIN, AGE_MAX + 1, a.age_bin_width))
+        if edges[-1] < AGE_MAX:
+            edges.append(AGE_MAX)
     labels = [f"{lo}-{hi} mo" for lo, hi in zip(edges[:-1], edges[1:])]
     edges[0], edges[-1] = -1, 999            # keep scans exactly at the limits
     long["age_bin"] = pd.cut(long.starting_age_bef_norm, edges, labels=labels)

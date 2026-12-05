@@ -16,10 +16,9 @@ module load StdEnv/2023 python/3.11.5
 source $BGP_VENV/bin/activate
 EV=$L/$EVAL_NAME
 MAIN=${MAIN:-hist}
-for role in test external_hc; do
-  extra=""; [ "$role" = external_hc ] && extra="--no_examples"
-  python $CODE/plot_results.py --analysis_dir "$EV/analysis" --eval_dir "$EV" \
-    --ae_recon_dir "$E/recon_nifti/$ARM" --role $role --main_cond $MAIN \
-    --out_dir "$EV/figures" $extra
-done
+# Figures for the internal test set only. MASiVar (6 pairs, all starting at 60-72 months) is too small
+# for figures: it appears as a column of table_main.tex, which the test run also writes.
+python $CODE/plot_results.py --analysis_dir "$EV/analysis" --eval_dir "$EV" \
+  --ae_recon_dir "$E/recon_nifti/$ARM" --role test --main_cond $MAIN \
+  --out_dir "$EV/figures"
 echo "[done] $EV/figures"

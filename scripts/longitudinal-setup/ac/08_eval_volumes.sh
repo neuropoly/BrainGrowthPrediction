@@ -52,4 +52,5 @@ REF=("$E/dice/volumes_per_scan_label.csv")
 python $CODE/analyze_predictions.py \
   --pred_volumes "$D/volumes_per_scan_label.csv" --pred_manifest "$EV/recon_manifest.csv" \
   --pairs "$EV/pairs_evaluated.csv" --ref_volumes "${REF[@]}" --ae_arm $ARM \
+  ${AGE_BINS:+--age_bins $AGE_BINS} \
   --out_dir "$EV/analysis" | tee "$EV/analysis.log"
