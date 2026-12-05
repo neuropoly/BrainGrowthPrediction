@@ -27,6 +27,7 @@ NSAMP=${NSAMP:-3}
 STRENGTH=${STRENGTH:-1.0}   # <1: start from the noised starting latent (SDEdit), see 10_sweep_strength.sh
 CONDS=${CONDS:-"pop nohist nohist_nocohort hist hist_masked nohist_chain"}
 EXTRA=""; [ "${NO_DECODE:-0}" = 1 ] && EXTRA="--no_decode"
+[ "${DECODE_MEAN:-0}" = 1 ] && EXTRA="$EXTRA --decode_mean"   # decode the average of the samples only
 MANIFESTS=()
 for f in "$E/recon_manifest.csv" "$E2/recon_manifest.csv"; do [ -f "$f" ] && MANIFESTS+=("$f"); done
 mkdir -p "$EV"

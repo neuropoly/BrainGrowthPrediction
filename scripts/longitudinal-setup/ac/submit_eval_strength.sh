@@ -8,19 +8,20 @@
 # Cohort-hidden and history-hidden runs are left out too (no effect in eval_v1); the *_self runs give the
 # self-referenced change (nohist_diff, hist_diff) that cancels each region's generation bias.
 # Strength 1.0 is allowed: it tests the self-referenced change alone, without starting from the scan.
-# 3 samples x 5 conditions x 250 test pairs (+ chained pairs) ~ 4,000 images for SIAM, as for eval_v1;
-# NSAMP=5 roughly doubles the SIAM time (08 may then need a resubmission: it skips finished files).
+# Default: 5 samples per pair, averaged in latent space and decoded once (DECODE_MEAN=1), as selected on
+# validation: ~6 conditions x 256 pairs ~ 1,600 images for SIAM. DECODE_MEAN=0 decodes every sample.
 set -euo pipefail
 S=${1:?give the starting-noise level, e.g. bash submit_eval_strength.sh 0.35}
-NSAMP=${NSAMP:-3}
+NSAMP=${NSAMP:-5}
+DECODE_MEAN=${DECODE_MEAN:-1}   # 1 = decode the average of the NSAMP latents (what validation selected on)
 CONDS=${CONDS:-"edit nohist nohist_self hist hist_self nohist_chain"}
 NAME=eval_s$S
 mkdir -p logs
 source "${CONFIG:-config.sh}"
 [ -e "$L/$NAME/recon_manifest.csv" ] && echo "[note] $L/$NAME already has predictions; existing NIfTIs are kept"
 
-p=$(EVAL_NAME=$NAME STRENGTH=$S NSAMP=$NSAMP CONDS="$CONDS" sbatch --parsable 07_predict.sh)
+p=$(EVAL_NAME=$NAME STRENGTH=$S NSAMP=$NSAMP DECODE_MEAN=$DECODE_MEAN CONDS="$CONDS" sbatch --parsable 07_predict.sh)
 q=$(EVAL_NAME=$NAME sbatch --parsable --dependency=afterok:$p 08_eval_volumes.sh)
 r=$(EVAL_NAME=$NAME sbatch --parsable --dependency=afterok:$q 09_plots.sh)
-echo "strength $S ($NSAMP samples): predict $p -> SIAM + analysis $q -> figures $r"
+echo "strength $S ($NSAMP samples, decode_mean=$DECODE_MEAN): predict $p -> SIAM + analysis $q -> figures $r"
 echo "results: $L/$NAME/analysis.log  |  compare with: $L/eval_v1/analysis.log"

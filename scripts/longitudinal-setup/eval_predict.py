@@ -68,6 +68,9 @@ def parse_args():
     p.add_argument("--batch_size", type=int, default=8)
     p.add_argument("--max_pairs", type=int, default=0, help="quick test: first N pairs per role")
     p.add_argument("--no_decode", action="store_true", help="latent metrics only (fast)")
+    p.add_argument("--decode_mean", action="store_true",
+                   help="average the n_samples latents of each pair x condition and decode only that "
+                        "(the posterior-mean prediction; one image per pair, k=0)")
     p.add_argument("--out_dir", required=True)
     p.add_argument("--decode_stub", action="store_true", help=argparse.SUPPRESS)  # tests without bgp
     return p.parse_args()
@@ -247,8 +250,15 @@ def main():
         def decode(z):
             with torch.no_grad(), torch.autocast("cuda", enabled=dev == "cuda"):
                 return ae.decode(z[None].to(dev)).float().clamp(0, 1).squeeze().cpu().numpy()
+    to_decode = preds
+    if a.decode_mean:
+        groups = {}
+        for (cond, i, k), z in preds.items():
+            groups.setdefault((cond, i), []).append(z)
+        to_decode = {(cond, i, 0): torch.stack(zs).mean(0) for (cond, i), zs in groups.items()}
+        print(f"[decode] mean of {a.n_samples} samples per pair x condition: {len(to_decode)} images")
     man, idx_rows, missing = [], [], 0
-    for (cond, i, k), z in preds.items():
+    for (cond, i, k), z in to_decode.items():
         r = df.iloc[i]
         in_path = inputs.get(r.followup_scan_id)
         if in_path is None or not os.path.exists(in_path):
