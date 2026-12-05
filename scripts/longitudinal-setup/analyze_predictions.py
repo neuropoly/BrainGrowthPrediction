@@ -1,0 +1,194 @@
+#!/usr/bin/env python
+"""
+Volume-change evaluation of the predictions, after SIAM has segmented them
+(volumes_per_scan_label.csv of the prediction folder: vol_input = TRUE follow-up, vol_recon = PREDICTED).
+
+For each pair and label:
+  true change      = 100 (V_fu - V_start) / V_start                     on the preprocessed inputs
+  predicted change = 100 (mean_k V_pred - V_start_rec) / V_start_rec    in autoencoder output space
+                     (start = reconstruction of the starting scan, so the AE's own volume bias cancels)
+  references       copy            predicted change = 0
+                   ae_roundtrip    100 (V_fu_rec - V_start_rec) / V_start_rec : the TRUE follow-up latent
+                                   decoded, i.e. the best any latent model can do
+  error            |predicted - true| in percentage points; also |V_pred - V_fu| / V_fu in %
+Aggregation: per pair -> mean over a child's pairs -> mean over children, 95% CI by bootstrapping children;
+overall, per cohort, per interval bin and per starting-age bin. Paired differences between conditions
+(same pairs, same noise) with child-bootstrap CIs. Temporal consistency: chained vs direct predictions.
+
+python analyze_predictions.py --pred_volumes $EV/dice/volumes_per_scan_label.csv \
+   --pred_manifest $EV/recon_manifest.csv --pairs $EV/pairs_evaluated.csv \
+   --ref_volumes $E/dice/volumes_per_scan_label.csv --ae_arm baseline_pre --out_dir $EV/analysis
+"""
+import argparse
+import os
+
+import numpy as np
+import pandas as pd
+
+DT_BINS = [0, 6, 12, 24, 999]
+DT_LABELS = ["<=6 mo", "6-12 mo", "12-24 mo", ">24 mo"]
+AGE_BINS = [0, 24, 48, 999]
+AGE_LABELS = ["12-24 mo", "24-48 mo", "48-84 mo"]
+
+
+def parse_args():
+    p = argparse.ArgumentParser()
+    p.add_argument("--pred_volumes", required=True)
+    p.add_argument("--pred_manifest", required=True)
+    p.add_argument("--pairs", required=True)
+    p.add_argument("--ref_volumes", nargs="+", required=True,
+                   help="volumes_per_scan_label.csv with inputs + AE reconstructions of the real scans")
+    p.add_argument("--ae_arm", default="baseline_pre")
+    p.add_argument("--labels", nargs="+", default=["GM", "WM", "CSFv"])
+    p.add_argument("--n_boot", type=int, default=1000)
+    p.add_argument("--out_dir", required=True)
+    return p.parse_args()
+
+
+def boot_children(per_child, n_boot, seed=0):
+    v = per_child.to_numpy(float)
+    if len(v) < 2:
+        return np.nan, np.nan
+    rng = np.random.default_rng(seed)
+    b = v[rng.integers(0, len(v), (n_boot, len(v)))].mean(1)
+    return float(np.percentile(b, 2.5)), float(np.percentile(b, 97.5))
+
+
+def summarize(err, by, n_boot):
+    """err: rows = pair x label x cond with column 'err' and 'subject_key'."""
+    out = []
+    for key, g in err.groupby(by, dropna=False):
+        pc = g.groupby("subject_key").err.mean()
+        lo, hi = boot_children(pc, n_boot)
+        key = key if isinstance(key, tuple) else (key,)
+        out.append({**dict(zip(by, key)), "children": len(pc), "pairs": g.pair_id.nunique(),
+                    "err_mean": pc.mean(), "lo": lo, "hi": hi})
+    return pd.DataFrame(out)
+
+
+def main():
+    a = parse_args()
+    os.makedirs(a.out_dir, exist_ok=True)
+    pairs = pd.read_csv(a.pairs)
+
+    # reference volumes of the real scans: input and AE reconstruction, per scan_id x label
+    ref = pd.concat([pd.read_csv(f) for f in a.ref_volumes], ignore_index=True)
+    ref = ref[(ref.arm == a.ae_arm) & ref.label_name.isin(a.labels)]
+    ref = ref.drop_duplicates(["image_uid", "label_name"])
+    v_in = ref.set_index(["image_uid", "label_name"]).vol_input_ml
+    v_rec = ref.set_index(["image_uid", "label_name"]).vol_recon_ml
+
+    # predicted volumes: mean (and SD) over samples per pair x condition x label
+    pv = pd.read_csv(a.pred_volumes)
+    pv = pv[pv.label_name.isin(a.labels)]
+    man = pd.read_csv(a.pred_manifest)[["image_uid", "pair_id", "k"]]
+    pv = pv.merge(man, on="image_uid", how="left")
+    pred = (pv.groupby(["arm", "pair_id", "label_name"]).vol_recon_ml
+            .agg(pred_ml="mean", pred_sd="std", n_samples="count").reset_index()
+            .rename(columns={"arm": "cond"}))
+
+    # one row per pair x label with the true and reference quantities
+    base = pairs[["pair_id", "subject_key", "role", "dataset", "delta_age", "starting_age_bef_norm",
+                  "has_prev", "start_visit", "followup_visit", "starting_scan_id", "followup_scan_id"]]
+    rows = base.loc[base.index.repeat(len(a.labels))].reset_index(drop=True)
+    rows["label_name"] = np.tile(a.labels, len(base))
+    get = lambda s, ids, labs: s.reindex(list(zip(ids, labs))).to_numpy()
+    rows["st_in"] = get(v_in, rows.starting_scan_id, rows.label_name)
+    rows["fu_in"] = get(v_in, rows.followup_scan_id, rows.label_name)
+    rows["st_rec"] = get(v_rec, rows.starting_scan_id, rows.label_name)
+    rows["fu_rec"] = get(v_rec, rows.followup_scan_id, rows.label_name)
+    n_miss = rows[["st_in", "fu_in", "st_rec", "fu_rec"]].isna().any(axis=1).sum()
+    if n_miss:
+        print(f"[warn] {n_miss} pair x label rows without reference volumes (dropped)")
+    rows = rows.dropna(subset=["st_in", "fu_in", "st_rec", "fu_rec"])
+    rows["true_change"] = 100 * (rows.fu_in - rows.st_in) / rows.st_in
+
+    # predictions of every condition + the two references, in one long table
+    long = rows.merge(pred, on=["pair_id", "label_name"], how="inner")
+    long["pred_change"] = 100 * (long.pred_ml - long.st_rec) / long.st_rec
+    long["fu_vol_err_pct"] = 100 * (long.pred_ml - long.fu_in).abs() / long.fu_in
+    copy = rows.assign(cond="copy", pred_ml=rows.st_in, pred_sd=np.nan, n_samples=1, pred_change=0.0,
+                       fu_vol_err_pct=100 * (rows.st_in - rows.fu_in).abs() / rows.fu_in)
+    ae = rows.assign(cond="ae_roundtrip", pred_ml=rows.fu_rec, pred_sd=np.nan, n_samples=1,
+                     pred_change=100 * (rows.fu_rec - rows.st_rec) / rows.st_rec,
+                     fu_vol_err_pct=100 * (rows.fu_rec - rows.fu_in).abs() / rows.fu_in)
+    long = pd.concat([long, copy, ae], ignore_index=True)
+    long["err"] = (long.pred_change - long.true_change).abs()
+    long["dt_bin"] = pd.cut(long.delta_age, DT_BINS, labels=DT_LABELS)
+    long["age_bin"] = pd.cut(long.starting_age_bef_norm, AGE_BINS, labels=AGE_LABELS)
+    long.to_csv(os.path.join(a.out_dir, "change_per_pair_label.csv"), index=False)
+
+    order = ["copy", "pop", "nohist_nocohort", "nohist", "hist_masked", "hist", "nohist_chain", "ae_roundtrip"]
+    conds = [c for c in order if c in set(long.cond)] + sorted(set(long.cond) - set(order))
+    long["cond"] = pd.Categorical(long.cond, conds, ordered=True)
+
+    # mean over labels (one error per pair), and per label
+    pair_err = (long.groupby(["cond", "role", "dataset", "subject_key", "pair_id", "dt_bin", "age_bin",
+                              "has_prev"], observed=True).err.mean().reset_index())
+    tables = {
+        "summary_overall": summarize(pair_err, ["role", "cond"], a.n_boot),
+        "summary_by_cohort": summarize(pair_err, ["role", "dataset", "cond"], a.n_boot),
+        "summary_by_interval": summarize(pair_err, ["role", "dt_bin", "cond"], a.n_boot),
+        "summary_by_start_age": summarize(pair_err, ["role", "age_bin", "cond"], a.n_boot),
+        "summary_by_label": summarize(long, ["role", "label_name", "cond"], a.n_boot),
+        "summary_fu_volume_error": summarize(long.assign(err=long.fu_vol_err_pct), ["role", "cond"], a.n_boot),
+    }
+
+    # paired comparisons on the same pairs (child bootstrap of the per-child mean difference)
+    comps = [("nohist", "copy", None), ("nohist", "pop", None), ("nohist", "nohist_nocohort", None),
+             ("hist", "hist_masked", 1), ("hist", "nohist", 1), ("nohist", "ae_roundtrip", None)]
+    pw = pair_err.pivot_table(index=["role", "subject_key", "pair_id", "has_prev"], columns="cond",
+                              values="err", observed=True).reset_index()
+    prow = []
+    for c1, c2, need_prev in comps:
+        if c1 not in pw or c2 not in pw:
+            continue
+        for role, g in pw.groupby("role"):
+            g = g.dropna(subset=[c1, c2])
+            if need_prev:
+                g = g[g.has_prev == 1]
+            if g.empty:
+                continue
+            d = (g[c1] - g[c2]).groupby(g.subject_key).mean()
+            lo, hi = boot_children(d, a.n_boot)
+            prow.append({"role": role, "comparison": f"{c1} - {c2}",
+                         "pairs": "with history" if need_prev else "all", "children": len(d),
+                         "n_pairs": len(g), "err_diff_pp": d.mean(), "lo": lo, "hi": hi})
+    tables["paired_differences"] = pd.DataFrame(prow)
+
+    # temporal consistency: chained vs direct prediction of the same pairs
+    if "nohist_chain" in set(long.cond.astype(str)):
+        w = long[long.cond.isin(["nohist", "nohist_chain"])].pivot_table(
+            index=["role", "subject_key", "pair_id", "label_name"], columns="cond",
+            values="pred_change", observed=True).dropna().reset_index()
+        w["gap"] = (w.nohist_chain - w.nohist).abs()
+        cons = summarize(w.rename(columns={"gap": "err"}), ["role", "label_name"], a.n_boot)
+        cons = cons.rename(columns={"err_mean": "abs_direct_minus_chained_pp"})
+        tables["temporal_consistency"] = cons
+
+    # calibration of the sample spread: does |error| grow with the SD over samples?
+    m = long.dropna(subset=["pred_sd"])
+    if len(m):
+        sd_change = 100 * m.pred_sd / m.st_rec
+        tables["spread_vs_error"] = (m.assign(sd_change=sd_change)
+                                     .groupby(["role", "cond"], observed=True)
+                                     .apply(lambda g: pd.Series({"spearman_sd_err":
+                                                                 g[["sd_change", "err"]].corr("spearman").iloc[0, 1],
+                                                                 "mean_sd_pp": g.sd_change.mean()}))
+                                     .reset_index())
+
+    pd.set_option("display.width", 220, "display.max_columns", 20)
+    for name, t in tables.items():
+        t.to_csv(os.path.join(a.out_dir, f"{name}.csv"), index=False)
+    print("Absolute error in volume change (percentage points, mean over GM/WM/CSFv, per child):")
+    print(tables["summary_overall"].round(3).to_string(index=False))
+    print("\nPaired differences (negative = first is better):")
+    print(tables["paired_differences"].round(3).to_string(index=False))
+    if "temporal_consistency" in tables:
+        print("\nTemporal consistency |direct - chained| (pp):")
+        print(tables["temporal_consistency"].round(3).to_string(index=False))
+    print(f"\n[done] tables in {a.out_dir}")
+
+
+if __name__ == "__main__":
+    main()

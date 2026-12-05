@@ -19,3 +19,5 @@ LDM_VOL_DIR=$L/ldm_vol          # stage 1 fine-tuned once train/val volumes exis
 CNET_DIR=$L/cnet                # stage 2 with optional history
 CNET_NOHIST_DIR=$L/cnet_nohist  # stage 2 ablation: starting scan only
 WANDB_FLAG=--wandb              # set to "" to disable W&B
+# evaluation
+EVAL_NAME=${EVAL_NAME:-eval_v1}  # one folder per evaluated model set: $L/$EVAL_NAME
