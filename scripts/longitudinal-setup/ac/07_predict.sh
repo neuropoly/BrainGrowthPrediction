@@ -13,7 +13,7 @@
 #   main run:                  sbatch 07_predict.sh
 #   checkpoint check on VAL:   EVAL_NAME=val_best ROLES=val NO_DECODE=1 sbatch 07_predict.sh
 #                              EVAL_NAME=val_last ROLES=val NO_DECODE=1 LDM_CKPT=last.pt CNET_CKPT=last.pt sbatch 07_predict.sh
-#   models with volumes:       EVAL_NAME=eval_vol PAIRS=<L>/pairs_vol.csv LDM=<L>/ldm_vol CNET=<L>/cnet_vol CNET_NH=<L>/cnet_vol_nohist sbatch 07_predict.sh
+#   models with volumes:       see submit_train_vol.sh (adds the *_oracle conditions)
 set -euo pipefail
 source "${CONFIG:-config.sh}"
 module load StdEnv/2023 python/3.11.5
@@ -24,6 +24,8 @@ LDM=${LDM:-$LDM_DIR}; CNET=${CNET:-$CNET_DIR}; CNET_NH=${CNET_NH:-$CNET_NOHIST_D
 LDM_CKPT=${LDM_CKPT:-best.pt}; CNET_CKPT=${CNET_CKPT:-best.pt}
 ROLES=${ROLES:-"test external_hc"}
 NSAMP=${NSAMP:-3}
+STRENGTH=${STRENGTH:-1.0}   # <1: start from the noised starting latent (SDEdit), see 10_sweep_strength.sh
+CONDS=${CONDS:-"pop nohist nohist_nocohort hist hist_masked nohist_chain"}
 EXTRA=""; [ "${NO_DECODE:-0}" = 1 ] && EXTRA="--no_decode"
 MANIFESTS=()
 for f in "$E/recon_manifest.csv" "$E2/recon_manifest.csv"; do [ -f "$f" ] && MANIFESTS+=("$f"); done
@@ -34,5 +36,5 @@ python $CODE/eval_predict.py \
   --ldm_dir "$LDM" --cnet_dir "$CNET" --cnet_nohist_dir "$CNET_NH" \
   --ldm_ckpt $LDM_CKPT --cnet_ckpt $CNET_CKPT \
   --aekl_ckpt "$AE_RUN/autoencoder-best-loss.pth" --input_manifests "${MANIFESTS[@]}" \
-  --roles $ROLES --n_samples $NSAMP --steps 50 --batch_size 8 \
+  --roles $ROLES --conditions $CONDS --n_samples $NSAMP --start_strength $STRENGTH --steps 50 --batch_size 8 \
   --out_dir "$EV" $EXTRA | tee "$EV/predict.log"

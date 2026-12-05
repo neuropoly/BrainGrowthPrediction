@@ -118,7 +118,8 @@ def main():
     long["age_bin"] = pd.cut(long.starting_age_bef_norm, AGE_BINS, labels=AGE_LABELS)
     long.to_csv(os.path.join(a.out_dir, "change_per_pair_label.csv"), index=False)
 
-    order = ["copy", "pop", "nohist_nocohort", "nohist", "hist_masked", "hist", "nohist_chain", "ae_roundtrip"]
+    order = ["copy", "pop", "edit", "nohist_nocohort", "nohist", "hist_masked", "hist", "nohist_oracle", "hist_oracle", "nohist_chain",
+             "ae_roundtrip"]
     conds = [c for c in order if c in set(long.cond)] + sorted(set(long.cond) - set(order))
     long["cond"] = pd.Categorical(long.cond, conds, ordered=True)
 
@@ -135,8 +136,9 @@ def main():
     }
 
     # paired comparisons on the same pairs (child bootstrap of the per-child mean difference)
-    comps = [("nohist", "copy", None), ("nohist", "pop", None), ("nohist", "nohist_nocohort", None),
-             ("hist", "hist_masked", 1), ("hist", "nohist", 1), ("nohist", "ae_roundtrip", None)]
+    comps = [("nohist", "copy", None), ("hist", "copy", None), ("edit", "copy", None), ("nohist", "pop", None), ("nohist", "nohist_nocohort", None),
+             ("hist", "hist_masked", 1), ("hist", "nohist", 1), ("nohist", "ae_roundtrip", None),
+             ("nohist_oracle", "nohist", None), ("hist_oracle", "hist", None)]
     pw = pair_err.pivot_table(index=["role", "subject_key", "pair_id", "has_prev"], columns="cond",
                               values="err", observed=True).reset_index()
     prow = []
@@ -155,6 +157,36 @@ def main():
                          "pairs": "with history" if need_prev else "all", "children": len(d),
                          "n_pairs": len(g), "err_diff_pp": d.mean(), "lo": lo, "hi": hi})
     tables["paired_differences"] = pd.DataFrame(prow)
+
+    # model vs copy within each starting-age and interval bin (where does the model add something?)
+    brow = []
+    for bcol in ["age_bin", "dt_bin"]:
+        pwb = pair_err.pivot_table(index=["role", "subject_key", "pair_id", bcol], columns="cond",
+                                   values="err", observed=True).reset_index()
+        for c1 in ["nohist", "hist", "edit"]:
+            if c1 not in pwb or "copy" not in pwb:
+                continue
+            for (role, b), g in pwb.groupby(["role", bcol], observed=True):
+                g = g.dropna(subset=[c1, "copy"])
+                if g.empty:
+                    continue
+                d = (g[c1] - g["copy"]).groupby(g.subject_key).mean()
+                lo, hi = boot_children(d, a.n_boot)
+                brow.append({"role": role, "bin_type": bcol, "bin": b, "comparison": f"{c1} - copy",
+                             "children": len(d), "n_pairs": len(g), "err_diff_pp": d.mean(), "lo": lo, "hi": hi})
+    tables["paired_vs_copy_by_bin"] = pd.DataFrame(brow)
+
+    # bias / variance / signal diagnostics per condition and starting-age bin
+    diag = (long[long.cond != "copy"].assign(signed=long.pred_change - long.true_change,
+                                             sd_change=100 * long.pred_sd / long.st_rec)
+            .groupby(["role", "cond", "age_bin"], observed=True)
+            .apply(lambda g: pd.Series({
+                "mean_true_change": g.true_change.mean(), "mean_pred_change": g.pred_change.mean(),
+                "mean_signed_err": g.signed.mean(), "mean_abs_true_change": g.true_change.abs().mean(),
+                "r_pred_true": g[["pred_change", "true_change"]].corr().iloc[0, 1],
+                "mean_sample_sd": g.sd_change.mean()}))
+            .reset_index())
+    tables["diagnostics_bias_variance"] = diag
 
     # temporal consistency: chained vs direct prediction of the same pairs
     if "nohist_chain" in set(long.cond.astype(str)):
@@ -184,6 +216,10 @@ def main():
     print(tables["summary_overall"].round(3).to_string(index=False))
     print("\nPaired differences (negative = first is better):")
     print(tables["paired_differences"].round(3).to_string(index=False))
+    print("\nModel - copy by bin (negative = model better):")
+    print(tables["paired_vs_copy_by_bin"].round(3).to_string(index=False))
+    print("\nBias / variance / signal (pred and true change in %, sample SD in pp):")
+    print(tables["diagnostics_bias_variance"].round(3).to_string(index=False))
     if "temporal_consistency" in tables:
         print("\nTemporal consistency |direct - chained| (pp):")
         print(tables["temporal_consistency"].round(3).to_string(index=False))

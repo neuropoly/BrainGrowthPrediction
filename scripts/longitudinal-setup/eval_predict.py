@@ -7,12 +7,16 @@ Generate follow-up predictions for held-out pairs under several conditions, deco
     of eval_autoencoder.py, so dice_oldsplit.sh + dice_recon.py segment and measure them unchanged
     (input = true follow-up scan, "recon" = prediction)
 
-Conditions (all with volumes masked, so true follow-up volumes never leak in):
+Conditions (volumes masked, so true follow-up volumes never leak in, except *_oracle):
   pop              stage 1 only: covariates of the follow-up, no scan of the child
+  edit             stage 1 only, started from the noised STARTING latent (needs --start_strength < 1):
+                   age-conditioned editing of the child's scan without the ControlNet
   nohist           ControlNet trained without history, starting scan
   nohist_nocohort  same, cohort masked (cohort_missing=1)
   hist             ControlNet trained with history, previous scan given when the child has one
   hist_masked      same model, history hidden
+  nohist_oracle    nohist with the TRUE follow-up volumes (upper bound for volume conditioning)
+  hist_oracle      hist with the TRUE follow-up volumes
   nohist_chain     two steps through the intermediate visit (pairs two visits apart only):
                    start -> predicted intermediate -> predicted follow-up (temporal consistency)
 Samples use the same noise across conditions (same seed per pair and sample), so differences between
@@ -33,7 +37,9 @@ import torch
 
 import longit_common as lc
 
-ALL_CONDITIONS = ["pop", "nohist", "nohist_nocohort", "hist", "hist_masked", "nohist_chain"]
+ALL_CONDITIONS = ["pop", "edit", "nohist", "nohist_nocohort", "hist", "hist_masked", "nohist_chain",
+                  "nohist_oracle", "hist_oracle"]
+DEFAULT_CONDITIONS = ["pop", "nohist", "nohist_nocohort", "hist", "hist_masked", "nohist_chain"]
 
 
 def parse_args():
@@ -49,8 +55,12 @@ def parse_args():
     p.add_argument("--input_manifests", nargs="*", default=[],
                    help="recon_manifest.csv files giving the preprocessed input NIfTI of each scan_id")
     p.add_argument("--roles", nargs="+", default=["test", "external_hc"])
-    p.add_argument("--conditions", nargs="+", default=ALL_CONDITIONS, choices=ALL_CONDITIONS)
+    p.add_argument("--conditions", nargs="+", default=DEFAULT_CONDITIONS, choices=ALL_CONDITIONS,
+                   help="*_oracle = TRUE follow-up volumes given (upper bound; only for models trained with volumes)")
     p.add_argument("--n_samples", type=int, default=3)
+    p.add_argument("--start_strength", type=float, default=1.0,
+                   help="1 = sample from pure noise; <1 = start from the starting latent noised to this "
+                        "level (SDEdit), for every condition that has a starting scan")
     p.add_argument("--steps", type=int, default=50, help="DDIM steps")
     p.add_argument("--batch_size", type=int, default=8)
     p.add_argument("--max_pairs", type=int, default=0, help="quick test: first N pairs per role")
@@ -98,6 +108,7 @@ def main():
     print(f"[pairs] {len(df)}: {df.role.value_counts().to_dict()}")
     ds = lc.PairDataset(df, cov, train=False)
     ctx_all = torch.from_numpy(ds.C)[:, None]                       # (N, 1, n_cov)
+    ctx_true = ctx_all.clone()                                       # true follow-up volumes (oracle only)
     ctx_all = lc.mask_covariates(ctx_all, cov, volumes=True)        # never use true follow-up volumes
 
     # pairs two visits apart and their two one-visit halves (for the chained condition)
@@ -112,12 +123,18 @@ def main():
 
     plan = {
         "pop": dict(net=None, prev=False, cohort=False),
+        "edit": dict(net=None, prev=False, cohort=False, init=True),
         "nohist": dict(net="nohist", prev=False, cohort=False),
         "nohist_nocohort": dict(net="nohist", prev=False, cohort=True),
         "hist": dict(net="hist", prev=True, cohort=False),
         "hist_masked": dict(net="hist", prev=False, cohort=False),
+        "nohist_oracle": dict(net="nohist", prev=False, cohort=False, oracle=True),
+        "hist_oracle": dict(net="hist", prev=True, cohort=False, oracle=True),
     }
-    conds = [c for c in a.conditions if c == "pop" or c == "nohist_chain" or plan[c]["net"] in nets]
+    conds = [c for c in a.conditions if c in ("pop", "edit", "nohist_chain") or plan[c]["net"] in nets]
+    if "edit" in conds and a.start_strength >= 1.0:
+        conds.remove("edit")
+        print("[note] 'edit' needs --start_strength < 1; skipped")
     if "nohist_chain" in conds and ("nohist" not in nets or not chain):
         conds.remove("nohist_chain")
     print(f"[conditions] {conds}; chained pairs: {len(chain)}")
@@ -125,7 +142,7 @@ def main():
     def run(idx, cond, k, start_override=None, start_age_override=None):
         """Sample one batch of pairs; returns unscaled latents (B, 3, 15, 18, 15) on CPU."""
         p = plan[cond]
-        ctx = ctx_all[idx].clone()
+        ctx = (ctx_true if p.get("oracle") else ctx_all)[idx].clone()
         if p["cohort"]:
             ctx = lc.mask_covariates(ctx, cov, cohort=True)
         net = nets.get(p["net"]) if p["net"] else None
@@ -140,9 +157,14 @@ def main():
                     c[3] = float(start_age_override[j])
                 rows.append(c)
             cond_t = lc.scale_cond(torch.stack(rows).to(dev), scale)
+        x_init = None
+        if a.start_strength < 1.0 and (net is not None or p.get("init")):
+            starts = [start_override[j] if start_override is not None
+                      else lc.load_latent(df.starting_latent_path[i]) for j, i in enumerate(idx)]
+            x_init = torch.stack([lc.pad_latent(z0) for z0 in starts]) * scale
         g = torch.Generator().manual_seed(seed_of(df.pair_id[idx[0]], k, len(idx)))
         z = lc.sample_latent(unet, ctx.to(dev), controlnet=net, cond=cond_t, steps=a.steps,
-                             generator=g, device=dev)
+                             generator=g, device=dev, x_init=x_init, strength=a.start_strength)
         return (z.float() / scale).cpu()
 
     preds = {}          # (cond, pair index, k) -> unscaled latent

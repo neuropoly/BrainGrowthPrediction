@@ -259,13 +259,22 @@ def scale_cond(cond, scale):
 
 
 @torch.no_grad()
-def sample_latent(unet, context, controlnet=None, cond=None, steps=50, generator=None, device="cuda"):
+def sample_latent(unet, context, controlnet=None, cond=None, steps=50, generator=None, device="cuda",
+                  x_init=None, strength=1.0):
     """Returns the generated latent (B, 3, 15, 18, 15) in the SCALED space.
-    cond must already be scaled with scale_cond(); divide the output by scale_factor before decoding."""
+    cond must already be scaled with scale_cond(); divide the output by scale_factor before decoding.
+    x_init / strength < 1: start from x_init (scaled, padded; e.g. the starting latent) noised to
+    t = strength * 1000 instead of pure noise, and denoise from there (SDEdit). Lower strength keeps
+    more of the child's scan and gives less sample-to-sample variance."""
     sched = ddim_scheduler(steps)
     n = context.shape[0]
     x = torch.randn((n, *PADDED_SHAPE), generator=generator, device="cpu").to(device)
-    for t in sched.timesteps:
+    timesteps = sched.timesteps
+    if x_init is not None and strength < 1.0:
+        timesteps = [t for t in sched.timesteps if int(t) <= int(strength * 1000)]
+        t0 = torch.full((n,), int(timesteps[0]), dtype=torch.long)
+        x = sched.add_noise(original_samples=x_init.float().cpu(), noise=x.cpu(), timesteps=t0).to(device)
+    for t in timesteps:
         tt = torch.full((n,), int(t), device=device, dtype=torch.long)
         with torch.autocast("cuda", enabled=device == "cuda"):
             if controlnet is not None:
