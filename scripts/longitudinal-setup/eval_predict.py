@@ -15,6 +15,9 @@ Conditions (volumes masked, so true follow-up volumes never leak in, except *_or
   nohist_nocohort  same, cohort masked (cohort_missing=1)
   hist             ControlNet trained with history, previous scan given when the child has one
   hist_masked      same model, history hidden
+  *_self           same model and noise, but the target age set to the STARTING age (no time
+                   elapsed): its volumes are the model's own rendering of the start, so
+                   change = V(prediction) - V(self) cancels the generation bias (see analyze_predictions.py)
   nohist_oracle    nohist with the TRUE follow-up volumes (upper bound for volume conditioning)
   hist_oracle      hist with the TRUE follow-up volumes
   nohist_chain     two steps through the intermediate visit (pairs two visits apart only):
@@ -37,7 +40,7 @@ import torch
 
 import longit_common as lc
 
-ALL_CONDITIONS = ["pop", "edit", "nohist", "nohist_nocohort", "hist", "hist_masked", "nohist_chain",
+ALL_CONDITIONS = ["pop", "edit", "edit_self", "nohist_self", "hist_self", "nohist", "nohist_nocohort", "hist", "hist_masked", "nohist_chain",
                   "nohist_oracle", "hist_oracle"]
 DEFAULT_CONDITIONS = ["pop", "nohist", "nohist_nocohort", "hist", "hist_masked", "nohist_chain"]
 
@@ -130,11 +133,15 @@ def main():
         "hist_masked": dict(net="hist", prev=False, cohort=False),
         "nohist_oracle": dict(net="nohist", prev=False, cohort=False, oracle=True),
         "hist_oracle": dict(net="hist", prev=True, cohort=False, oracle=True),
+        "nohist_self": dict(net="nohist", prev=False, cohort=False, self_age=True),
+        "hist_self": dict(net="hist", prev=True, cohort=False, self_age=True),
+        "edit_self": dict(net=None, prev=False, cohort=False, init=True, self_age=True),
     }
-    conds = [c for c in a.conditions if c in ("pop", "edit", "nohist_chain") or plan[c]["net"] in nets]
-    if "edit" in conds and a.start_strength >= 1.0:
-        conds.remove("edit")
-        print("[note] 'edit' needs --start_strength < 1; skipped")
+    conds = [c for c in a.conditions if c in ("pop", "edit", "edit_self", "nohist_chain") or plan[c]["net"] in nets]
+    for c in ("edit", "edit_self"):
+        if c in conds and a.start_strength >= 1.0:
+            conds.remove(c)
+            print(f"[note] '{c}' needs --start_strength < 1; skipped")
     if "nohist_chain" in conds and ("nohist" not in nets or not chain):
         conds.remove("nohist_chain")
     print(f"[conditions] {conds}; chained pairs: {len(chain)}")
@@ -143,6 +150,8 @@ def main():
         """Sample one batch of pairs; returns unscaled latents (B, 3, 15, 18, 15) on CPU."""
         p = plan[cond]
         ctx = (ctx_true if p.get("oracle") else ctx_all)[idx].clone()
+        if p.get("self_age"):     # target age = starting age: the model's rendering of the start itself
+            ctx[..., cov.index("age")] = torch.as_tensor(df.starting_age.to_numpy()[idx], dtype=ctx.dtype)[:, None]
         if p["cohort"]:
             ctx = lc.mask_covariates(ctx, cov, cohort=True)
         net = nets.get(p["net"]) if p["net"] else None

@@ -33,6 +33,9 @@ NAMES = {
     "copy": "No change (copy)",
     "pop": "Covariates only",
     "edit": "Start scan edited by stage 1",
+    "edit_diff": "Edited, self-referenced",
+    "nohist_diff": "Start scan, self-referenced",
+    "hist_diff": "Start + prev., self-referenced",
     "nohist_nocohort": "Start scan, cohort hidden",
     "nohist": "Start scan",
     "hist_masked": "History model, no prev. scan",
@@ -72,7 +75,7 @@ def cond_color(c):
 # ---------------------------------------------------------------------------
 def fig_main(a, out, role):
     t = pd.read_csv(os.path.join(a, "summary_overall.csv"))
-    t = t[(t.role == role) & (t.cond != "nohist_chain")]
+    t = t[(t.role == role) & (t.cond != "nohist_chain") & ~t.cond.str.endswith("_self")]
     order = [c for c in NAMES if c in set(t.cond)]
     t = t.set_index("cond").loc[order].reset_index()
     fig, ax = plt.subplots(figsize=(TEXTWIDTH, 0.26 * len(t) + 0.6))
@@ -179,6 +182,45 @@ def fig_paired(a, out, role):
     ax.set_title(f"Paired differences, same pairs and noise ({role}; filled = 95% CI excludes 0)",
                  loc="left")
     save(fig, out, f"fig_paired_{role}")
+
+
+def fig_diagnostics(a, out, role, cond):
+    """Per region and starting-age bin: correlation of predicted with observed change (individual
+    signal) and mean signed error (bias), for the model, its self-referenced version and the AE bound."""
+    f = os.path.join(a, "diagnostics_by_region.csv")
+    if not os.path.exists(f):
+        return
+    t = pd.read_csv(f)
+    t = t[t.role == role]
+    conds = [c for c in [cond, f"{cond}_diff", "ae_roundtrip"] if c in set(t.cond)]
+    labs = [l for l in LABEL if l in set(t.label_name)]
+    bins = [b for b in AGE_ORDER if b in set(t.age_bin)]
+    cols = {cond: C1, f"{cond}_diff": C2, "ae_roundtrip": REF}
+    fig, axes = plt.subplots(2, len(labs), figsize=(TEXTWIDTH, 3.0), sharex=True, sharey="row")
+    axes = np.atleast_2d(axes)
+    x = np.arange(len(bins))
+    for j, lab in enumerate(labs):
+        for c in conds:
+            g = t[(t.cond == c) & (t.label_name == lab)].set_index("age_bin").reindex(bins)
+            ls = (0, (2, 2)) if c == "ae_roundtrip" else "-"
+            kw = dict(color=cols[c], lw=2, ls=ls, marker="o", ms=4, mec="white", mew=1, label=NAMES.get(c, c))
+            axes[0, j].plot(x, g.r_pred_true, **kw)
+            axes[1, j].plot(x, g.mean_signed_err, **kw)
+        axes[0, j].set_title(LABEL[lab], loc="left")
+        axes[0, j].axhline(0, color=INK2, lw=0.6)
+        axes[1, j].axhline(0, color=INK2, lw=0.6)
+        axes[1, j].set_xticks(x, [b.replace(" mo", "") for b in bins])
+        axes[1, j].set_xlabel("starting age (months)")
+        for ax in axes[:, j]:
+            ax.grid(axis="x", visible=False)
+    axes[0, 0].set_ylabel("r (predicted vs\nobserved change)")
+    axes[1, 0].set_ylabel("bias (pp)")
+    h, l = axes[0, 0].get_legend_handles_labels()
+    fig.legend(h, l, loc="upper center", ncol=len(l), frameon=False, bbox_to_anchor=(0.5, 1.06))
+    save(fig, out, f"fig_diagnostics_{role}_{cond}")
+
+
+AGE_ORDER = ["12-24 mo", "24-48 mo", "48-84 mo"]
 
 
 def fig_examples(eval_dir, a, out, role, cond, ae_recon_dir, n=3):
@@ -305,6 +347,7 @@ def main():
     fig_bins(A, a.out_dir, a.role, a.bin_conds)
     fig_scatter(A, a.out_dir, a.role, a.main_cond)
     fig_paired(A, a.out_dir, a.role)
+    fig_diagnostics(A, a.out_dir, a.role, a.main_cond)
     if not a.no_examples:
         fig_examples(a.eval_dir, A, a.out_dir, a.role, a.main_cond, a.ae_recon_dir)
     tables(A, a.out_dir, a.role)

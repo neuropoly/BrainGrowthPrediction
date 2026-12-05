@@ -87,6 +87,22 @@ def main():
             .agg(pred_ml="mean", pred_sd="std", n_samples="count").reset_index()
             .rename(columns={"arm": "cond"}))
 
+    # self-referenced change: V(prediction, sample k) vs V(same model and noise at the STARTING age, k)
+    # cancels the generation bias of each region; averaged over samples
+    diff_rows = []
+    arms = set(pv.arm)
+    for base_c in ["nohist", "hist", "edit"]:
+        if base_c in arms and f"{base_c}_self" in arms:
+            w = pv[pv.arm.isin([base_c, f"{base_c}_self"])].pivot_table(
+                index=["pair_id", "label_name", "k"], columns="arm", values="vol_recon_ml").dropna()
+            w["chg"] = 100 * (w[base_c] - w[f"{base_c}_self"]) / w[f"{base_c}_self"]
+            g = w.groupby(level=["pair_id", "label_name"]).chg.agg(["mean", "std", "count"]).reset_index()
+            g["cond"] = f"{base_c}_diff"
+            diff_rows.append(g)
+    selfdiff = (pd.concat(diff_rows, ignore_index=True).rename(columns={"mean": "self_change", "std": "self_sd",
+                                                                        "count": "n_samples"})
+                if diff_rows else None)
+
     # one row per pair x label with the true and reference quantities
     base = pairs[["pair_id", "subject_key", "role", "dataset", "delta_age", "starting_age_bef_norm",
                   "has_prev", "start_visit", "followup_visit", "starting_scan_id", "followup_scan_id"]]
@@ -112,13 +128,21 @@ def main():
     ae = rows.assign(cond="ae_roundtrip", pred_ml=rows.fu_rec, pred_sd=np.nan, n_samples=1,
                      pred_change=100 * (rows.fu_rec - rows.st_rec) / rows.st_rec,
                      fu_vol_err_pct=100 * (rows.fu_rec - rows.fu_in).abs() / rows.fu_in)
-    long = pd.concat([long, copy, ae], ignore_index=True)
+    parts = [long, copy, ae]
+    if selfdiff is not None:
+        sd = rows.merge(selfdiff, on=["pair_id", "label_name"], how="inner")
+        sd = sd.assign(pred_change=sd.self_change, pred_ml=sd.st_in * (1 + sd.self_change / 100),
+                       pred_sd=sd.self_sd * sd.st_rec / 100)
+        sd["fu_vol_err_pct"] = 100 * (sd.pred_ml - sd.fu_in).abs() / sd.fu_in
+        parts.append(sd.drop(columns=["self_change", "self_sd"]))
+    long = pd.concat(parts, ignore_index=True)
     long["err"] = (long.pred_change - long.true_change).abs()
     long["dt_bin"] = pd.cut(long.delta_age, DT_BINS, labels=DT_LABELS)
     long["age_bin"] = pd.cut(long.starting_age_bef_norm, AGE_BINS, labels=AGE_LABELS)
     long.to_csv(os.path.join(a.out_dir, "change_per_pair_label.csv"), index=False)
 
-    order = ["copy", "pop", "edit", "nohist_nocohort", "nohist", "hist_masked", "hist", "nohist_oracle", "hist_oracle", "nohist_chain",
+    order = ["copy", "pop", "edit", "edit_diff", "nohist_nocohort", "nohist", "nohist_diff", "hist_masked", "hist", "hist_diff", "nohist_oracle", "hist_oracle", "nohist_chain",
+             "nohist_self", "hist_self", "edit_self",
              "ae_roundtrip"]
     conds = [c for c in order if c in set(long.cond)] + sorted(set(long.cond) - set(order))
     long["cond"] = pd.Categorical(long.cond, conds, ordered=True)
@@ -136,7 +160,8 @@ def main():
     }
 
     # paired comparisons on the same pairs (child bootstrap of the per-child mean difference)
-    comps = [("nohist", "copy", None), ("hist", "copy", None), ("edit", "copy", None), ("nohist", "pop", None), ("nohist", "nohist_nocohort", None),
+    comps = [("nohist", "copy", None), ("hist", "copy", None), ("edit", "copy", None),
+             ("nohist_diff", "copy", None), ("hist_diff", "copy", None), ("nohist_diff", "nohist", None), ("nohist", "pop", None), ("nohist", "nohist_nocohort", None),
              ("hist", "hist_masked", 1), ("hist", "nohist", 1), ("nohist", "ae_roundtrip", None),
              ("nohist_oracle", "nohist", None), ("hist_oracle", "hist", None)]
     pw = pair_err.pivot_table(index=["role", "subject_key", "pair_id", "has_prev"], columns="cond",
@@ -163,7 +188,7 @@ def main():
     for bcol in ["age_bin", "dt_bin"]:
         pwb = pair_err.pivot_table(index=["role", "subject_key", "pair_id", bcol], columns="cond",
                                    values="err", observed=True).reset_index()
-        for c1 in ["nohist", "hist", "edit"]:
+        for c1 in ["nohist", "hist", "edit", "nohist_diff", "hist_diff", "edit_diff"]:
             if c1 not in pwb or "copy" not in pwb:
                 continue
             for (role, b), g in pwb.groupby(["role", bcol], observed=True):
@@ -234,7 +259,7 @@ def main():
     print(tables["diagnostics_bias_variance"].round(3).to_string(index=False))
     dl = tables["diagnostics_by_region"]
     print("\nPer region, main conditions (r within one region = individual signal):")
-    print(dl[dl.cond.astype(str).isin(["nohist", "hist", "edit", "ae_roundtrip"])].round(3).to_string(index=False))
+    print(dl[dl.cond.astype(str).isin(["nohist", "nohist_diff", "hist", "hist_diff", "edit", "ae_roundtrip"])].round(3).to_string(index=False))
     if "temporal_consistency" in tables:
         print("\nTemporal consistency |direct - chained| (pp):")
         print(tables["temporal_consistency"].round(3).to_string(index=False))

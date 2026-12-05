@@ -1,16 +1,19 @@
 #!/bin/bash
 # Full test evaluation at one starting-noise level chosen with 10_sweep_strength.sh:
 #   07 predictions -> 08 SIAM + volume analysis -> 09 figures, chained with dependencies.
-# Usage (from this folder):   bash submit_eval_strength.sh 0.35
+# Usage (from this folder):   bash submit_eval_strength.sh 0.35      (or: sbatch submit_eval_strength.sh 0.35)
 #   optional: NSAMP=5 bash submit_eval_strength.sh 0.35
 # Output: $L/eval_s<level>/ (analysis.log, analysis/, figures/)
 # 'pop' is left out: it has no starting scan, so it does not depend on the level (use eval_v1's).
+# Cohort-hidden and history-hidden runs are left out too (no effect in eval_v1); the *_self runs give the
+# self-referenced change (nohist_diff, hist_diff) that cancels each region's generation bias.
+# Strength 1.0 is allowed: it tests the self-referenced change alone, without starting from the scan.
 # 3 samples x 5 conditions x 250 test pairs (+ chained pairs) ~ 4,000 images for SIAM, as for eval_v1;
 # NSAMP=5 roughly doubles the SIAM time (08 may then need a resubmission: it skips finished files).
 set -euo pipefail
 S=${1:?give the starting-noise level, e.g. bash submit_eval_strength.sh 0.35}
 NSAMP=${NSAMP:-3}
-CONDS=${CONDS:-"edit nohist nohist_nocohort hist hist_masked nohist_chain"}
+CONDS=${CONDS:-"edit nohist nohist_self hist hist_self nohist_chain"}
 NAME=eval_s$S
 mkdir -p logs
 source "${CONFIG:-config.sh}"
