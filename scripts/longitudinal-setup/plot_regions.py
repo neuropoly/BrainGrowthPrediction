@@ -82,7 +82,8 @@ def fig_regions(t, cond_label, out, title):
                                   (-off, "ae", GREY, "Autoencoder round trip", ":")]:
         if key not in t:
             continue
-        a.errorbar(t[key], y + dy, xerr=[t[key] - t[f"{key}_lo"], t[f"{key}_hi"] - t[key]], fmt="o",
+        a.errorbar(t[key], y + dy, xerr=[(t[key] - t[f"{key}_lo"]).clip(lower=0).fillna(0),
+                                         (t[f"{key}_hi"] - t[key]).clip(lower=0).fillna(0)], fmt="o",
                    color=col, ms=3.5, mec=col if ls == ":" else "white", mew=0.9 if ls == ":" else 0.5,
                    elinewidth=1.4, capsize=0, label=lab, mfc=col if ls == "-" else "white")
     a.set_yticks(y)
@@ -135,6 +136,7 @@ def fig_by_age(d, cond, order, out, title, n_boot):
             M[i, j], S[i, j] = m, (hi < 0) | (lo > 0)
             ncld[bn] = len(ch)
     lim = np.nanmax(np.abs(M)) if np.isfinite(M).any() else 1
+    lim = lim if lim > 0 else 1
     cmap = LinearSegmentedColormap.from_list("div", [BLUE, "#f2f2f2", ORANGE])
     fig, ax = plt.subplots(figsize=(0.62 * len(bins) + 1.6, 0.24 * len(order) + 0.9))
     im = ax.imshow(M, cmap=cmap, norm=TwoSlopeNorm(0, -lim, lim), aspect="auto")
@@ -167,7 +169,7 @@ def write_table(t, cond_label, path):
              r"\setlength{\tabcolsep}{3pt}\scriptsize", r"\begin{tabular}{lccccc}", r"\toprule",
              rf"Region & No change & {cond_label} & Model $-$ no change & $r$ model & $r$ AE \\", r"\midrule"]
     for _, r in t.iterrows():
-        lines.append(f"{r.region} & {f(r["copy"], r.copy_lo, r.copy_hi)} & {f(r.model, r.model_lo, r.model_hi)} & "
+        lines.append(f"{r.region} & {f(r['copy'], r.copy_lo, r.copy_hi)} & {f(r.model, r.model_lo, r.model_hi)} & "
                      f"{f(r['diff'], r.diff_lo, r.diff_hi)} & {r.get('r_model', np.nan):.2f} & "
                      f"{r.get('r_ae', np.nan):.2f} \\\\")
     lines += [r"\bottomrule", r"\end{tabular}", r"\end{table}"]
