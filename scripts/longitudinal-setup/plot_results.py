@@ -322,13 +322,16 @@ def tables(a, out, role):
     t = t[(t.role == "test") & ~t.cond.str.endswith("_self")]
     present = set(t.dataset)
     cohorts = [c for c in COHORT if c in present] + sorted(present - set(COHORT))
+    # column header: children per cohort from the no-change reference (all pairs), so that a
+    # condition evaluated on fewer pairs (chained) does not create a second set of columns
+    ref = t[t.cond == "copy"].set_index("dataset").children
+    head = {d: f"{COHORT.get(d, d)} (n={int(ref[d]) if d in ref else 0})" for d in cohorts}
     rows = []
     for c in order:
         row = {"Condition": NAMES[c]}
         for d in cohorts:
             g = t[(t.cond == c) & (t.dataset == d)]
-            row[f"{COHORT.get(d, d)} (n={int(g.children.iloc[0]) if len(g) else 0})"] = (
-                f"{g.err_mean.iloc[0]:.2f}" if len(g) else "--")
+            row[head[d]] = f"{g.err_mean.iloc[0]:.2f}" if len(g) and pd.notna(g.err_mean.iloc[0]) else "--"
         rows.append(row)
     tex_table(pd.DataFrame(rows), os.path.join(out, "table_cohort.tex"),
               "Error in volume change per test cohort (percentage points; n = children).", "tab:cohort")
