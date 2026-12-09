@@ -1,9 +1,21 @@
-#!/usr/bin/env bash
+#!/bin/bash
+#SBATCH --job-name=make_paper_repo
+#SBATCH --cpus-per-task=1
+#SBATCH --mem=1G
+#SBATCH --time=00:10:00
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --account=def-bedelb
+#SBATCH --output=make_paper_repo_%j.out
+#SBATCH --error=make_paper_repo_%j.err
 # Build a clean, paper-only repository from BrainGrowthPrediction.
 #
-#   ./make_paper_repo.sh ~/code/BrainGrowthPrediction
-#     -> creates ~/code/FineTuneForKids next to the original (original is only read)
-#   ./make_paper_repo.sh ~/code/BrainGrowthPrediction /other/place/FineTuneForKids
+#   sbatch make_paper_repo.sh
+#     -> reads  ~/BrainGrowthPrediction (only read, never changed)
+#        writes ~/FineTuneForKids
+#   sbatch make_paper_repo.sh /path/to/BrainGrowthPrediction /other/place/FineTuneForKids
+#   (also works without Slurm: bash make_paper_repo.sh)
+#   Log: make_paper_repo_<jobid>.out in the folder you ran sbatch from
 #
 # - Copies only the files listed in KEEP (edit the list first!)
 # - Renames the python package  src/bgp -> src/$NEW_PKG  and rewrites imports
@@ -12,13 +24,15 @@
 set -euo pipefail
 
 REPO_NAME=FineTuneForKids
-SRC=${1:?usage: $0 /home/andim/BrainGrowthPrediction [/home/andim/$REPO_NAME]}
+SRC=${1:-$HOME/BrainGrowthPrediction}
 SRC=$(cd "$SRC" && pwd)
 DST=${2:-$(dirname "$SRC")/$REPO_NAME}
 OLD_PKG=bgp
 NEW_PKG=${NEW_PKG:-finetuneforkids}   # python package: lowercase, no dashes
 
-[ -e "$DST" ] && { echo "ERROR: $DST already exists"; exit 1; }
+echo "Source:      $SRC"
+echo "Destination: $DST"
+[ -e "$DST" ] && { echo "ERROR: $DST already exists (delete it first to re-run)"; exit 1; }
 
 KEEP=(
   LICENSE
