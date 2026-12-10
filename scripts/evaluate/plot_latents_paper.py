@@ -55,7 +55,7 @@ EXT_STYLE = {"hc-daufin": ("#D64541", "o"), "hc-masivar": ("#E8A33D", "s"),
 # internal cohorts: cool, muted colours that cannot be confused with the external ones (the segmentation
 # figures pool them in grey, INT_COL = "#8A8A8A"; here they must be told apart)
 INT_STYLE = {"hc-bcp": "#3B6FB6", "hc-calgary-preschool": "#2E9E6B", "hc-new-england": "#8FBF5A",
-             "hc-ping": "#6C8EA0", "pixar_dataset": "#A6A6A6"}
+             "hc-ping": "#17B3C9", "pixar_dataset": "#8C6239"}
 COLOR = {**INT_STYLE, **{d: c for d, (c, _) in EXT_STYLE.items()}}
 MARKER = {d: m for d, (_, m) in EXT_STYLE.items()}
 MODEL = {"baseline_scratch": "from scratch", "baseline_pre": "fine-tuned", "frozen_pretrained": "adult model as is",
