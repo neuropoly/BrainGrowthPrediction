@@ -247,6 +247,8 @@ def main():
 
     s1 = summary(d, ["role", "cond"], a.n_boot)
     s2 = summary(d, ["role", "age_bin", "cond"], a.n_boot)
+    d["dt_bin"] = pd.cut(d.delta_age, [0, 6, 12, 24, 999], labels=["<=6 mo", "6-12 mo", "12-24 mo", ">24 mo"]).astype(str)
+    s3 = summary(d, ["role", "dt_bin", "cond"], a.n_boot)
     comps = [("growth", "copy")] + [(c, "growth") for c in a.compare_conds if c in order]
     if "brainchart" in order:
         comps += [("brainchart", "copy"), ("brainchart", "growth")] + \
@@ -261,7 +263,10 @@ def main():
     print(p1.round(3).to_string(index=False))
     print("\nPaired differences by starting age:")
     print(p2.round(3).to_string(index=False))
-    for t, n in [(s1, "summary_overall"), (s2, "summary_by_age"), (p1, "paired_overall"), (p2, "paired_by_age")]:
+    print("\nBy interval:")
+    print(s3.round(3).to_string(index=False))
+    for t, n in [(s1, "summary_overall"), (s2, "summary_by_age"), (s3, "summary_by_interval"),
+                 (p1, "paired_overall"), (p2, "paired_by_age")]:
         t.to_csv(os.path.join(a.out_dir, f"growth_{n}.csv"), index=False)
     print(f"\n[done] {a.out_dir}")
 
