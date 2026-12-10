@@ -8,14 +8,17 @@ set -euo pipefail
 source "${CONFIG:-config.sh}"
 mkdir -p logs
 LEVELS=${LEVELS:-"1.0 0.7 0.5 0.35 0.2 0.1"}
+PREFIX=${PREFIX:-val_s}          # output folders $L/<PREFIX><level>; e.g. PREFIX=val_K20_s NSAMP=20 for the K=20 test
+NSAMP=${NSAMP:-5}
+CONDS=${CONDS:-"edit nohist hist"}
 if [ "${1:-}" = summary ]; then
   source $BGP_VENV/bin/activate
-  python - "$L" $LEVELS <<'PY'
+  python - "$L" "$PREFIX" $LEVELS <<'PY'
 import sys, os, pandas as pd
-L, levels = sys.argv[1], sys.argv[2:]
+L, prefix, levels = sys.argv[1], sys.argv[2], sys.argv[3:]
 rows = []
 for s in levels:
-    f = os.path.join(L, f"val_s{s}", "latent_metrics.csv")
+    f = os.path.join(L, f"{prefix}{s}", "latent_metrics.csv")
     if not os.path.exists(f):
         print(f"[missing] {f}"); continue
     m = pd.read_csv(f)
@@ -31,7 +34,7 @@ PY
   exit 0
 fi
 for s in $LEVELS; do
-  j=$(EVAL_NAME=val_s$s ROLES=val NO_DECODE=1 NSAMP=5 STRENGTH=$s CONDS="edit nohist hist" \
+  j=$(EVAL_NAME=$PREFIX$s ROLES=val NO_DECODE=1 NSAMP=$NSAMP STRENGTH=$s CONDS="$CONDS" \
       sbatch --parsable 07_predict.sh)
   echo "strength $s: $j"
 done
