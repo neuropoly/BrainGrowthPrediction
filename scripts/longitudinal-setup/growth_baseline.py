@@ -38,6 +38,9 @@ def parse_args():
     p.add_argument("--n_boot", type=int, default=1000)
     p.add_argument("--brainchart_csv", default=None,
                    help="BrainChart medians from export_brainchart.R; adds the external reference 'brainchart'")
+    p.add_argument("--brainchart_mode", default="proportion", choices=["proportion", "absolute"],
+                   help="proportion: change of the region's share of cerebral volume (GMV+WMV+sGMV), for volumes "
+                        "measured after affine normalisation, which removes global growth; absolute: raw volume")
     return p.parse_args()
 
 
@@ -53,13 +56,17 @@ def sex_key(v):
     return None
 
 
-def brainchart_change(bc, lab, a_s, a_f, sex):
+def brainchart_change(bc, lab, a_s, a_f, sex, mode="proportion"):
     """change predicted by the BrainChart median curve: 100 (M(a_f) / M(a_s) - 1), ages in postnatal months;
-    sex-specific median, mean of both sexes when sex is unknown. Log-linear interpolation in age."""
+    sex-specific median, mean of both sexes when sex is unknown. Log-linear interpolation in age.
+    mode='proportion' uses M = region / (GMV + WMV + sGMV): affine normalisation to a template removes global
+    brain growth, so only the change of the region's share of the cerebrum is comparable."""
     col = BC_MAP[lab]
     x = np.log(bc.age_months_postnatal.clip(lower=0) + 9.2)          # interpolation axis (~log post-conception)
-    curves = {s: (x[bc.sex == s].to_numpy(), np.log(bc.loc[bc.sex == s, col].to_numpy(float)))
-              for s in ["Female", "Male"]}
+    val = bc[col].to_numpy(float)
+    if mode == "proportion":
+        val = val / (bc.GMV + bc.WMV + bc.sGMV).to_numpy(float)
+    curves = {s: (x[bc.sex == s].to_numpy(), np.log(val[(bc.sex == s).to_numpy()])) for s in ["Female", "Male"]}
 
     def logm(a, s):
         xa = np.log(np.asarray(a, float) + 9.2)
@@ -218,13 +225,14 @@ def main():
         sx = ref.drop_duplicates("image_uid").set_index("image_uid").sex.map(sex_key)
         start_uid = base.pair_id.str.split("__from__").str[1]
         sexes = start_uid.map(sx).tolist()
-        print(f"[brainchart] {a.brainchart_csv}; sex known for {pd.Series(sexes).notna().mean():.0%} of pair rows")
+        print(f"[brainchart] {a.brainchart_csv} ({a.brainchart_mode}); "
+              f"sex known for {pd.Series(sexes).notna().mean():.0%} of pair rows")
         b2 = base.copy()
         b2["cond"] = "brainchart"
         for lab in a.labels:
             m = (b2.label_name == lab).to_numpy()
             b2.loc[m, "pred_change"] = brainchart_change(bc, lab, b2.loc[m, "a_s"], b2.loc[m, "a_f"],
-                                                         [x for x, k in zip(sexes, m) if k])
+                                                         [x for x, k in zip(sexes, m) if k], a.brainchart_mode)
         b2["err"] = (b2.pred_change - b2.true_change).abs()
         extra = [b2.drop(columns=["a_s", "a_f"])]
     keep = ["copy", "growth"] + (["brainchart"] if extra else []) + ["ae_roundtrip"] + a.compare_conds
