@@ -57,14 +57,14 @@ from matplotlib.lines import Line2D
 from scipy import stats
 
 TBI_DATASETS = ["mtbi-koala", "mtbi-kaouenn", "hc-daufin"]
-CNAME = {"mtbi-koala": "KOALA", "mtbi-kaouenn": "KAOUENN", "hc-daufin": "DAUFIN"}
+CNAME = {"mtbi-koala": "KOALA", "mtbi-kaouenn": "KAOUENN", "hc-daufin": "DOLFIN"}
 CCOL = {"mtbi-koala": "#5B4BB7", "mtbi-kaouenn": "#2E7D5B", "hc-daufin": "#A0442A", "combined": "#222222",
         "koala+daufin": "#5B4BB7", "combined_merged": "#222222"}
 CMARK = {"mtbi-koala": "D", "mtbi-kaouenn": "s", "hc-daufin": "^", "combined": "o",
          "koala+daufin": "D", "combined_merged": "o"}
 COHORT_MERGE = {"hc-daufin": "mtbi-koala"}          # DAUFIN is the pilot study of KOALA
 GNAME = {"mtbi-koala": "KOALA", "mtbi-kaouenn": "KAOUENN", "combined": "combined",
-         "koala+daufin": "KOALA + DAUFIN", "combined_merged": "combined"}
+         "koala+daufin": "KOALA + DOLFIN", "combined_merged": "combined"}
 GROUP_SETS = {"": ["mtbi-koala", "mtbi-kaouenn", "combined"],                  # DAUFIN alone: 1 mTBI, not estimable
               "_merged": ["koala+daufin", "mtbi-kaouenn", "combined_merged"]}  # DAUFIN merged into KOALA
 LABELS = {1: "GM", 2: "WM", 3: "CSF", 4: "CSFv", 5: "cerGM", 6: "Thal", 7: "Pal", 8: "Put", 9: "Caud",
@@ -624,7 +624,7 @@ def fig_time(w, t, e, srcs, out, n_regions=4, ref="cc"):
     fig.legend(handles=h, loc="lower center", ncol=4, frameon=False, fontsize=6, bbox_to_anchor=(0.5, -0.04))
     if ref == "cc":
         ttl = ("Deviation from community controls (CC; cohort, age, age², sex) vs time since injury; band = ±1 SD of CC. "
-               "OI and mTBI are both scored against CC; KAOUENN (no CC) against KOALA + DAUFIN CC")
+               "OI and mTBI are both scored against CC; KAOUENN (no CC) against KOALA + DOLFIN CC")
     else:
         ttl = "Deviation from controls (CC + OI; cohort, age, age², sex) vs time since injury; band = ±1 SD of controls"
     fig.suptitle(ttl, fontsize=6.2, color="#666666", x=0.01, ha="left")

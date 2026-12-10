@@ -2,8 +2,8 @@
 internal cohorts, in the frozen latents of a few models. No re-encoding.
 
 Data
-  --internal_dir  eval_all8          internal train / val / test (+ Daufin, Koala, ignored here)
-  --external_dir  eval_masivar_all   all four external cohorts; the Koala/Kaouenn scans with a
+  --internal_dir  eval_all8          internal train / val / test (+ DOLFIN, KOALA, ignored here)
+  --external_dir  eval_masivar_all   all four external cohorts; the KOALA/KAOUENN scans with a
                                      shared image_uid are taken from fix_shared_ids/
   Each folder: latent_index.csv + latents_<arm>.npy (row i = row i of the index).
 
@@ -43,12 +43,21 @@ from sklearn.neighbors import NearestNeighbors
 from sklearn.preprocessing import PolynomialFeatures, StandardScaler
 
 EXTERNAL = ["hc-daufin", "mtbi-kaouenn", "mtbi-koala", "hc-masivar"]
-NAMES = {"hc-bcp": "BCP", "hc-calgary-preschool": "Calgary", "hc-new-england": "New England",
-         "hc-ping": "PING", "pixar_dataset": "Pixar", "hc-daufin": "DAUFIN", "mtbi-kaouenn": "KAOUENN",
-         "mtbi-koala": "KOALA", "hc-masivar": "MASiVar"}
-COLOR = {"hc-bcp": "#4C8BE0", "hc-calgary-preschool": "#E8734A", "hc-new-england": "#2BAE8E",
-         "hc-ping": "#E9A72A", "pixar_dataset": "#E07AB0",
-         "hc-daufin": "#1E6B2E", "mtbi-kaouenn": "#C0392B", "mtbi-koala": "#2C5A8C", "hc-masivar": "#6A4FB5"}
+# same names as every other figure (make_segs_figs_new.py: DATASET_LABELS)
+DATASET_LABELS = {
+    "hc-daufin": "DOLFIN", "mtbi-koala": "KOALA", "mtbi-kaouenn": "KAOUENN",
+    "hc-calgary-preschool": "Calgary Preschool", "hc-new-england": "New England", "hc-bcp": "BCP",
+    "hc-ping": "PING", "pixar_dataset": "Pixar", "hc-masivar": "MASiVar"}
+NAMES = DATASET_LABELS
+# external cohorts: same colours and markers as the segmentation figures (make_segs_figs_new.py: EXT_STYLE)
+EXT_STYLE = {"hc-daufin": ("#D64541", "o"), "hc-masivar": ("#E8A33D", "s"),
+             "mtbi-kaouenn": ("#5B4FD6", "D"), "mtbi-koala": ("#E07AA0", "^")}
+# internal cohorts: cool, muted colours that cannot be confused with the external ones (the segmentation
+# figures pool them in grey, INT_COL = "#8A8A8A"; here they must be told apart)
+INT_STYLE = {"hc-bcp": "#3B6FB6", "hc-calgary-preschool": "#2E9E6B", "hc-new-england": "#8FBF5A",
+             "hc-ping": "#6C8EA0", "pixar_dataset": "#A6A6A6"}
+COLOR = {**INT_STYLE, **{d: c for d, (c, _) in EXT_STYLE.items()}}
+MARKER = {d: m for d, (_, m) in EXT_STYLE.items()}
 MODEL = {"baseline_scratch": "from scratch", "baseline_pre": "fine-tuned", "frozen_pretrained": "adult model as is",
          "aug_scratch": "aug, scratch", "adv_scratch": "adv, scratch", "aug_adv_scratch": "aug+adv, scratch",
          "aug_pre": "aug, fine-tuned", "adv_pre": "adv, fine-tuned", "aug_adv_pre": "aug+adv, fine-tuned"}
@@ -238,7 +247,7 @@ def scatter(ax, xy, t_s, color_by=None, vmin=None, vmax=None, cmap=None, by_vend
         if not m.any():
             continue
         ext = d in EXTERNAL
-        kw = dict(s=11 if ext else 5, marker="^" if ext else "o", linewidths=0.35 if ext else 0,
+        kw = dict(s=11 if ext else 5, marker=MARKER.get(d, "o") if ext else "o", linewidths=0.35 if ext else 0,
                   edgecolors=INK if ext else "none", alpha=0.9 if ext else 0.7, zorder=3 if ext else 2)
         if by_vendor:
             ax.scatter(xy[m, 0], xy[m, 1], c=[VENDOR_COLOR.get(v, "#999") for v in t_s.vendor[m]], **kw)
@@ -312,7 +321,7 @@ def figure(res, t, arms, internal_order, out, bars_by="cohort"):
     cb = fig.colorbar(sc, cax=cax, orientation="horizontal")
     cb.set_label("age (months)", fontsize=6); cb.ax.tick_params(labelsize=5.5)
     h = [Line2D([], [], marker="o", ls="", ms=3.5, color=COLOR[d], label=NAMES[d]) for d in internal_order]
-    h += [Line2D([], [], marker="^", ls="", ms=4.5, color=COLOR[d], mec=INK, mew=0.4, label=NAMES[d] + " (ext.)")
+    h += [Line2D([], [], marker=MARKER[d], ls="", ms=4.5, color=COLOR[d], mec=INK, mew=0.4, label=NAMES[d] + " (ext.)")
           for d in EXTERNAL if d in set(t.dataset)]
     fig.legend(handles=h, loc="upper center", ncol=5, frameon=False, fontsize=6,
                bbox_to_anchor=(0.45, 0.995), columnspacing=1.0, handletextpad=0.3)
@@ -328,7 +337,7 @@ def figure(res, t, arms, internal_order, out, bars_by="cohort"):
     print("saved", out)
 
 
-UNIT_MARKERS = ["^", "v", "s", "D", "P", "X", "<", ">"]
+UNIT_MARKERS = ["^", "v", "s", "D", "P", "X", "<", ">"]       # extra markers for the 2nd, 3rd... site
 
 
 def figure_sites(res_sites, t, arms, internal_order, out):
@@ -342,8 +351,9 @@ def figure_sites(res_sites, t, arms, internal_order, out):
     # colour by cohort, marker by site within the cohort
     mk = {}
     for d in EXTERNAL:
+        extra = [m_ for m_ in UNIT_MARKERS if m_ != MARKER[d]]
         for j, u in enumerate(sorted(u for u in units if cohort_of[u] == d)):
-            mk[u] = UNIT_MARKERS[j % len(UNIT_MARKERS)]
+            mk[u] = MARKER[d] if j == 0 else extra[(j - 1) % len(extra)]
     n = len(arms)
     fig, axg = plt.subplots(n, 2, figsize=(6.4, 2.3 * n + 0.6), squeeze=False,
                             gridspec_kw={"width_ratios": [1, 1.05], "wspace": 0.45, "hspace": 0.2})
