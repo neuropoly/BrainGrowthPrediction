@@ -31,10 +31,10 @@
 set -euo pipefail
 
 # ======================= EDIT THESE ==========================================
-TRAIN_PY=/home/andim/BrainGrowthPrediction/scripts/train/train_autoencoder.py    # the PATCHED version
+TRAIN_PY=/home/andim/BrainGrowthPrediction/scripts/adv_sweep/train_autoencoder.py    # the PATCHED version
 PRETRAINED_CKPT="/home/andim/projects/def-bedelb/andim/all-checkpoints/ae_output/frozen_pre_trained/autoencoder_chekpoint_pretrained.pth"
 DATA=/home/andim/projects/def-bedelb/andim/brlp-data
-SPLITS_CSV=${DATA}/splits_old/datasets_splits_old.csv     # the SAME split as the paper's nine models
+SPLITS_CSV=${DATA}/splits_old/datasets_splits_eval.csv     # the SAME split as the paper's nine models
 BASE=$HOME/scratch/bgp
 CACHE_DIR=${BASE}/ae_cache
 # =============================================================================

@@ -19,8 +19,8 @@ set -euo pipefail
 
 # ======================= EDIT THESE ==========================================
 SCRIPTS=/home/andim/BrainGrowthPrediction/scripts/adv_sweep
-TRAIN_PY=/home/andim/BrainGrowthPrediction/scripts/train/train_autoencoder.py
-SPLITS_CSV=/home/andim/projects/def-bedelb/andim/brlp-data/splits/datasets_splits.csv   # same as training
+TRAIN_PY=/home/andim/BrainGrowthPrediction/scripts/adv_sweep/train_autoencoder.py
+SPLITS_CSV=/home/andim/projects/def-bedelb/andim/brlp-data/splits_old/datasets_splits_eval.csv    # same as training
 BASE=$HOME/scratch/bgp
 PAPER=$BASE/ae_midl                          # the paper's runs: <arm>_pretrained_s0
 SWEEP=$BASE/adv_sweep
