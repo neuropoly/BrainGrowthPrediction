@@ -20,7 +20,9 @@ set -euo pipefail
 SCRIPTS=/home/andim/BrainGrowthPrediction/scripts/adv_sweep           # this folder (all step scripts)
 TRAIN_PY=/home/andim/BrainGrowthPrediction/scripts/adv_sweep/train_autoencoder.py   # patched v2 (SiteHead is read from it)
 EVAL=$HOME/scratch/bgp/eval_all8_oldsplit
-OUT=$EVAL/adv_head_probe
+OUT=${OUT:-$EVAL/adv_head_probe}                 # replaces: OUT=$EVAL/adv_head_probe
+HEADS=${HEADS:-conv mlp linear}
+EXTRA=${EXTRA:-}
 ARMS="frozen_pretrained baseline_pre adv_pre baseline_scratch adv_scratch"
 # =============================================================================
 
@@ -29,6 +31,6 @@ source /home/andim/venvs/bgp/bin/activate
 mkdir -p logs "$OUT"
 
 python "$SCRIPTS/probe_adversary_head.py" --eval_dir "$EVAL" --train_py "$TRAIN_PY" \
-  --arms $ARMS --heads conv mlp linear --epochs 60 --seeds 3 --out_dir "$OUT"
+  --arms $ARMS --heads $HEADS $EXTRA --epochs 60 --seeds 3 --out_dir "$OUT"
 
 echo "[done] $OUT/adv_head_summary.csv"
