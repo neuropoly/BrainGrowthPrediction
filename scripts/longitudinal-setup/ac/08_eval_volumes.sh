@@ -40,7 +40,7 @@ PY
 python $EVAL_SCRIPTS/dice_recon.py \
   --manifest "$D/manifest_A.csv" --out_dir "$D/A_pred_vs_truth" \
   --seg_suffix _siamseg --labels "$D/siamseg_labels_brain.json" \
-  --internal_role test --n_boot 200 | tee "$D/A_pred_vs_truth.log"
+  --internal_role ${INTERNAL_ROLE:-test} --n_boot 200 | tee "$D/A_pred_vs_truth.log"
 # the volumes stage of dice_oldsplit.sh reads dice/A_siam_input_vs_recon
 ln -sfn "$D/A_pred_vs_truth" "$D/A_siam_input_vs_recon"
 deactivate
