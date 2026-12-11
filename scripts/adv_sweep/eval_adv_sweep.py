@@ -88,9 +88,11 @@ def encode(a, idx):
 
 
 # ============================================================================= probes (CPU)
-def age_poly(age):
+def age_poly(age, train_mask=None):
     from sklearn.preprocessing import PolynomialFeatures
-    return PolynomialFeatures(3, include_bias=False).fit_transform(((age - 48) / 24)[:, None])
+    m = train_mask if train_mask is not None else np.ones(len(age), bool)
+    return PolynomialFeatures(3, include_bias=False).fit_transform(
+        ((age - age[m].mean()) / age[m].std())[:, None])       # same scaling as plot_latents_paper.py
 
 
 def boot_ci(per_child_fn, children, rng, n=1000):
@@ -116,7 +118,8 @@ def probes(a, idx):
     rng = np.random.default_rng(0)
     tr, te = (idx.role == "train").to_numpy(), (idx.role == "test").to_numpy()
     age = idx.age_bef_norm.to_numpy(float)
-    A = age_poly(age)
+    # A = age_poly(age)
+    A = age_poly(age, tr)
     child = (idx.dataset.astype(str) + "|" + idx.subject_id.astype(str)).to_numpy()
     ychild_te = child[te]
     # labels: cohort; scanner = scanner_key with >= 8 training scans (as in the paper)
