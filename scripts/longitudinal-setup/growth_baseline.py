@@ -263,6 +263,34 @@ def main():
     print(p1.round(3).to_string(index=False))
     print("\nPaired differences by starting age:")
     print(p2.round(3).to_string(index=False))
+    # individual signal beyond the population curve: does (prediction - growth) track (truth - growth)?
+    ind = []
+    w = d[d.cond.isin(["growth"] + a.compare_conds)].pivot_table(
+        index=["role", "subject_key", "pair_id", "label_name"], columns="cond", values="pred_change", observed=True)
+    tr_ = d[d.cond == "growth"].set_index(["role", "subject_key", "pair_id", "label_name"]).true_change
+    w["resid_true"] = tr_.reindex(w.index) - w["growth"]
+    rng = np.random.default_rng(0)
+    for c in [c for c in a.compare_conds if c in w]:
+        for (role, lab), g in w.reset_index().groupby(["role", "label_name"]):
+            g = g.dropna(subset=[c, "growth", "resid_true"])
+            if len(g) < 5:
+                continue
+            x, y = (g[c] - g.growth).to_numpy(), g.resid_true.to_numpy()
+            kids = g.subject_key.to_numpy(); uk = np.unique(kids)
+            idx = {k: np.where(kids == k)[0] for k in uk}
+            bs = []
+            for _ in range(a.n_boot):
+                sel = np.concatenate([idx[k] for k in rng.choice(uk, len(uk))])
+                if np.std(x[sel]) > 0 and np.std(y[sel]) > 0:
+                    bs.append(np.corrcoef(x[sel], y[sel])[0, 1])
+            ind.append({"role": role, "cond": c, "label_name": lab, "children": len(uk), "pairs": len(g),
+                        "r_beyond_growth": np.corrcoef(x, y)[0, 1],
+                        "lo": np.percentile(bs, 2.5), "hi": np.percentile(bs, 97.5)})
+    ind = pd.DataFrame(ind)
+    print("\nIndividual signal beyond the population curve: r(prediction - growth, truth - growth), child bootstrap:")
+    print(ind.round(3).to_string(index=False))
+    ind.to_csv(os.path.join(a.out_dir, "growth_individual_signal.csv"), index=False)
+
     print("\nBy interval:")
     print(s3.round(3).to_string(index=False))
     for t, n in [(s1, "summary_overall"), (s2, "summary_by_age"), (s3, "summary_by_interval"),
