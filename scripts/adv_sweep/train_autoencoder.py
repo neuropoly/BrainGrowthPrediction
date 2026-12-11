@@ -124,7 +124,9 @@ class RetryCacheReads(torch.utils.data.Dataset):
     """
     Several jobs share one MONAI cache folder. While one job is still copying a cache
     file onto scratch, another job can read it half-written ("failed finding central
-    directory"). The copy finishes within seconds, so wait and read again.
+    directory", or "filename 'storages' not found" for a truncated legacy file). The copy
+    finishes within seconds, so wait and read again. If the file is still unreadable after
+    the retries, it is truly corrupt: compute the item without the cache instead of crashing.
     """
     def __init__(self, ds, retries=6, wait=5.0):
         self.ds, self.retries, self.wait = ds, retries, wait
@@ -132,14 +134,23 @@ class RetryCacheReads(torch.utils.data.Dataset):
     def __len__(self):
         return len(self.ds)
 
+    def _uncached(self, idx):
+        from copy import deepcopy
+        ds = self.ds
+        item = ds._pre_transform(deepcopy(ds.data[idx]))        # MONAI PersistentDataset internals
+        return ds._post_transform(item)
+
     def __getitem__(self, idx):
         for attempt in range(self.retries):
             try:
                 return self.ds[idx]
-            except (RuntimeError, EOFError) as e:
+            except (RuntimeError, EOFError, KeyError, OSError, ValueError) as e:
+                msg = str(e).splitlines()[0][:80] if str(e) else type(e).__name__
                 if attempt == self.retries - 1:
-                    raise
-                print(f"[cache] read of item {idx} failed ({str(e).splitlines()[0][:80]}); "
+                    print(f"[cache] item {idx} still unreadable ({msg}); computing it without the cache",
+                          flush=True)
+                    return self._uncached(idx)
+                print(f"[cache] read of item {idx} failed ({msg}); "
                       f"retry {attempt + 1}/{self.retries - 1} in {self.wait:.0f}s", flush=True)
                 time.sleep(self.wait)
 
